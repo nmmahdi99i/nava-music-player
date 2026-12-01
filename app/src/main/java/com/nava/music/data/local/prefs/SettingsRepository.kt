@@ -1,0 +1,167 @@
+package com.nava.music.data.local.prefs
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.nava.music.data.backup.BackupSettings
+import com.nava.music.domain.model.AppLanguage
+import com.nava.music.domain.model.AppSettings
+import com.nava.music.domain.model.FolderFilterMode
+import com.nava.music.domain.model.PersistedPlaybackState
+import com.nava.music.domain.model.PlaybackSource
+import com.nava.music.domain.model.PlaybackSourceType
+import com.nava.music.domain.model.RepeatModeState
+import com.nava.music.domain.model.SearchPlaybackMode
+import com.nava.music.domain.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+private val Context.navaDataStore: DataStore<Preferences> by preferencesDataStore(name = "nava_settings")
+
+class SettingsRepository(context: Context) {
+
+    private val dataStore: DataStore<Preferences> = context.applicationContext.navaDataStore
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LANGUAGE = stringPreferencesKey("language")
+        val SEARCH_PLAYBACK_ENABLED = booleanPreferencesKey("search_playback_enabled")
+        val SEARCH_PLAYBACK_MODE = stringPreferencesKey("search_playback_mode")
+        val FOLDER_FILTER_MODE = stringPreferencesKey("folder_filter_mode")
+        val SELECTED_FOLDER_PATHS = stringSetPreferencesKey("selected_folder_paths")
+        val MIN_DURATION_SECONDS = intPreferencesKey("min_duration_seconds")
+
+        // Persisted playback session
+        val LAST_TRACK_ID = longPreferencesKey("last_track_id")
+        val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+        val LAST_SOURCE_TYPE = stringPreferencesKey("last_source_type")
+        val LAST_SOURCE_ID = stringPreferencesKey("last_source_id")
+        val LAST_SOURCE_TITLE = stringPreferencesKey("last_source_title")
+        val LAST_SHUFFLE_ENABLED = booleanPreferencesKey("last_shuffle_enabled")
+        val LAST_REPEAT_MODE = intPreferencesKey("last_repeat_mode")
+    }
+
+    private val safePreferences: Flow<Preferences> = dataStore.data.catch { exception ->
+        if (exception is IOException) {
+            emit(emptyPreferences())
+        } else {
+            throw exception
+        }
+    }
+
+    val settingsFlow: Flow<AppSettings> = safePreferences.map { prefs ->
+        AppSettings(
+            themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
+            language = AppLanguage.fromKey(prefs[Keys.LANGUAGE]),
+            searchPlaybackEnabled = prefs[Keys.SEARCH_PLAYBACK_ENABLED] ?: true,
+            searchPlaybackMode = SearchPlaybackMode.fromKey(prefs[Keys.SEARCH_PLAYBACK_MODE]),
+            folderFilterMode = FolderFilterMode.fromKey(prefs[Keys.FOLDER_FILTER_MODE]),
+            selectedFolderPaths = prefs[Keys.SELECTED_FOLDER_PATHS] ?: emptySet(),
+            minDurationSeconds = prefs[Keys.MIN_DURATION_SECONDS] ?: 30
+        )
+    }
+
+    val persistedPlaybackStateFlow: Flow<PersistedPlaybackState> = safePreferences.map { prefs ->
+        PersistedPlaybackState(
+            lastTrackId = prefs[Keys.LAST_TRACK_ID] ?: -1L,
+            lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
+            sourceType = PlaybackSourceType.fromKey(prefs[Keys.LAST_SOURCE_TYPE]),
+            sourceId = prefs[Keys.LAST_SOURCE_ID] ?: "",
+            sourceTitle = prefs[Keys.LAST_SOURCE_TITLE] ?: "",
+            shuffleEnabled = prefs[Keys.LAST_SHUFFLE_ENABLED] ?: false,
+            repeatMode = RepeatModeState.fromCode(prefs[Keys.LAST_REPEAT_MODE] ?: 0)
+        )
+    }
+
+    suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
+
+    suspend fun getPersistedPlaybackState(): PersistedPlaybackState =
+        persistedPlaybackStateFlow.first()
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        dataStore.edit { it[Keys.THEME_MODE] = mode.key }
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        dataStore.edit { it[Keys.LANGUAGE] = language.key }
+    }
+
+    suspend fun setSearchPlaybackEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.SEARCH_PLAYBACK_ENABLED] = enabled }
+    }
+
+    suspend fun setSearchPlaybackMode(mode: SearchPlaybackMode) {
+        dataStore.edit { it[Keys.SEARCH_PLAYBACK_MODE] = mode.key }
+    }
+
+    suspend fun setFolderFilterMode(mode: FolderFilterMode) {
+        dataStore.edit { it[Keys.FOLDER_FILTER_MODE] = mode.key }
+    }
+
+    suspend fun toggleFolderPath(normalizedPath: String) {
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.SELECTED_FOLDER_PATHS]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(normalizedPath)) {
+                current.remove(normalizedPath)
+            } else {
+                current.add(normalizedPath)
+            }
+            prefs[Keys.SELECTED_FOLDER_PATHS] = current
+        }
+    }
+
+    suspend fun clearSelectedFolders() {
+        dataStore.edit { it[Keys.SELECTED_FOLDER_PATHS] = emptySet() }
+    }
+
+    suspend fun setMinDurationSeconds(seconds: Int) {
+        dataStore.edit { it[Keys.MIN_DURATION_SECONDS] = seconds.coerceAtLeast(0) }
+    }
+
+    suspend fun savePlaybackSession(
+        trackId: Long,
+        positionMs: Long,
+        source: PlaybackSource,
+        shuffleEnabled: Boolean,
+        repeatMode: RepeatModeState
+    ) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_TRACK_ID] = trackId
+            prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            prefs[Keys.LAST_SOURCE_TYPE] = source.type.key
+            prefs[Keys.LAST_SOURCE_ID] = source.sourceId
+            prefs[Keys.LAST_SOURCE_TITLE] = source.sourceTitle
+            prefs[Keys.LAST_SHUFFLE_ENABLED] = shuffleEnabled
+            prefs[Keys.LAST_REPEAT_MODE] = repeatMode.code
+        }
+    }
+
+    suspend fun savePlaybackPositionOnly(positionMs: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun restoreFromBackup(backup: BackupSettings) {
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = ThemeMode.fromKey(backup.themeMode).key
+            prefs[Keys.LANGUAGE] = AppLanguage.fromKey(backup.language).key
+            prefs[Keys.SEARCH_PLAYBACK_ENABLED] = backup.searchPlaybackEnabled
+            prefs[Keys.SEARCH_PLAYBACK_MODE] = SearchPlaybackMode.fromKey(backup.searchPlaybackMode).key
+            prefs[Keys.FOLDER_FILTER_MODE] = FolderFilterMode.fromKey(backup.folderFilterMode).key
+            prefs[Keys.SELECTED_FOLDER_PATHS] = backup.selectedFolderPaths.toSet()
+            prefs[Keys.MIN_DURATION_SECONDS] = backup.minDurationSeconds.coerceAtLeast(0)
+        }
+    }
+}
