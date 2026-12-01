@@ -431,22 +431,14 @@ class PlaybackController(
         )
 
         if (!settings.searchPlaybackEnabled || settings.searchPlaybackMode == SearchPlaybackMode.NORMAL) {
-            val hasMultipleResults = searchResults.size > 1
-            val effectiveList = if (hasMultipleResults) {
-                searchResults
-            } else {
-                musicRepository.tracks.value.ifEmpty { listOf(selectedTrack) }
+            val allTracks = musicRepository.tracks.value.ifEmpty {
+                searchResults.ifEmpty { listOf(selectedTrack) }
             }
-            val effectiveSource = if (hasMultipleResults) {
-                searchSource
-            } else {
-                PlaybackSource(PlaybackSourceType.ALL_TRACKS)
-            }
-            val index = effectiveList.indexOfFirst { it.id == selectedTrack.id }.coerceAtLeast(0)
+            val index = allTracks.indexOfFirst { it.id == selectedTrack.id }.coerceAtLeast(0)
             playFromList(
-                tracks = effectiveList,
+                tracks = allTracks,
                 startIndex = index,
-                source = effectiveSource
+                source = PlaybackSource(PlaybackSourceType.ALL_TRACKS)
             )
             return
         }
@@ -575,7 +567,9 @@ class PlaybackController(
             if (state.currentIndex + 1 < state.queue.size) {
                 player.seekToDefaultPosition(state.currentIndex + 1)
                 if (!player.isPlaying) player.play()
-            } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
+            } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED ||
+                (state.queue.size == 1 && musicRepository.tracks.value.size > 1)
+            ) {
                 exitSearchIsolationAndPlayNext()
             } else if (userRepeatMode == RepeatModeState.ALL) {
                 if (state.shuffleEnabled && state.queue.size > 1) {
