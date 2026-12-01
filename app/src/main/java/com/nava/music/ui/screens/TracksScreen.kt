@@ -1,5 +1,6 @@
 package com.nava.music.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +19,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,8 +38,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -64,21 +75,66 @@ fun TracksScreen(
     onLocateNotFound: () -> Unit
 ) {
     val strings = LocalStrings.current
+    val isPersian = strings.appName == "نوا"
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+
+    val sortPrefs = remember {
+        context.getSharedPreferences("nava_ui_prefs", Context.MODE_PRIVATE)
+    }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    var sortMode by remember {
+        mutableIntStateOf(sortPrefs.getInt("tracks_sort_mode", 0))
+    }
+
+    val sortOptions = remember(isPersian) {
+        if (isPersian) {
+            listOf(
+                "نام آهنگ (الف تا ی)",
+                "تاریخ افزوده شدن (جدیدترین)",
+                "تاریخ افزوده شدن (قدیمی‌ترین)",
+                "نام خواننده",
+                "بیشترین پخش"
+            )
+        } else {
+            listOf(
+                "Title (A–Z)",
+                "Date Added (Newest)",
+                "Date Added (Oldest)",
+                "Artist",
+                "Most Played"
+            )
+        }
+    }
+
+    val sortedTracks = remember(tracks, sortMode) {
+        when (sortMode) {
+            1 -> tracks.sortedByDescending { it.dateAddedSec }
+            2 -> tracks.sortedBy { it.dateAddedSec }
+            3 -> tracks.sortedBy { it.artist.lowercase() }
+            4 -> tracks.sortedByDescending { it.playCount }
+            else -> tracks
+        }
+    }
+
     val source = PlaybackSource(
         type = PlaybackSourceType.ALL_TRACKS,
         sourceId = "all",
         sourceTitle = strings.tabTracks
     )
 
-    // Handle Location Pin request targeting All Tracks
-    LaunchedEffect(locateRequest?.timestamp, tracks) {
+    LaunchedEffect(sortMode) {
+        if (sortedTracks.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(locateRequest?.timestamp, sortedTracks) {
         val req = locateRequest ?: return@LaunchedEffect
         if (req.source.type != PlaybackSourceType.ALL_TRACKS) return@LaunchedEffect
-        val idx = tracks.indexOfFirst { it.id == req.trackId }
+        val idx = sortedTracks.indexOfFirst { it.id == req.trackId }
         if (idx >= 0) {
-            // +1 accounts for the Play/Shuffle header item at LazyColumn index 0
             listState.animateScrollToCenteredItem(
                 itemIndex = idx + 1,
                 estimatedItemHeightPx = with(density) { 74.dp.roundToPx() }
@@ -95,13 +151,56 @@ fun TracksScreen(
                 Column {
                     Text(strings.appName, style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        text = strings.tracksCount(tracks.size),
+                        text = strings.tracksCount(sortedTracks.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             },
             actions = {
+                Box {
+                    IconButton(onClick = { sortMenuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                            contentDescription = null
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false }
+                    ) {
+                        sortOptions.forEachIndexed { index, label ->
+                            val selected = sortMode == index
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    sortMode = index
+                                    sortPrefs.edit().putInt("tracks_sort_mode", index).apply()
+                                    sortMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Rounded.Refresh, contentDescription = strings.refreshLibrary)
                 }
@@ -114,7 +213,7 @@ fun TracksScreen(
             )
         )
 
-        if (tracks.isEmpty()) {
+        if (sortedTracks.isEmpty()) {
             EmptyLibraryPlaceholder(
                 title = strings.noTracksTitle,
                 subtitle = strings.noTracksSubtitle,
@@ -135,7 +234,7 @@ fun TracksScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = { onPlayTrack(tracks, 0, source, false) },
+                            onClick = { onPlayTrack(sortedTracks, 0, source, false) },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -147,8 +246,8 @@ fun TracksScreen(
                         }
                         FilledTonalButton(
                             onClick = {
-                                val randomStart = tracks.indices.random()
-                                onPlayTrack(tracks, randomStart, source, true)
+                                val randomStart = sortedTracks.indices.random()
+                                onPlayTrack(sortedTracks, randomStart, source, true)
                             },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -163,7 +262,7 @@ fun TracksScreen(
                 }
 
                 itemsIndexed(
-                    items = tracks,
+                    items = sortedTracks,
                     key = { _, track -> track.id }
                 ) { index, track ->
                     TrackRow(
@@ -171,7 +270,7 @@ fun TracksScreen(
                         isCurrentTrack = playbackState.currentTrack?.id == track.id,
                         isPlaying = playbackState.isPlaying,
                         isHighlighted = highlightedTrackId == track.id,
-                        onClick = { onPlayTrack(tracks, index, source, null) },
+                        onClick = { onPlayTrack(sortedTracks, index, source, null) },
                         onPlayNext = { onPlayNext(track) },
                         onToggleFavorite = { onToggleFavorite(track.id) },
                         onAddToPlaylist = { onAddToPlaylist(track) },
