@@ -45,7 +45,7 @@ class PlaybackController(
     companion object {
         private const val EXTRA_TRACK_ID = "nava_track_id"
         private const val POSITION_POLL_INTERVAL_MS = 250L
-        private const val PERSIST_INTERVAL_TICKS = 12 // ~3 seconds
+        private const val PERSIST_INTERVAL_TICKS = 12
         private const val QUALIFIED_PLAY_MIN_MS = 20_000L
         private const val QUALIFIED_PLAY_RATIO = 0.30
     }
@@ -61,7 +61,6 @@ class PlaybackController(
     private var hasRestoredSession: Boolean = false
     private var isInternalQueueMutation: Boolean = false
 
-    // Qualified play tracking (20 seconds or 30% of track duration)
     private var trackedPlayTrackId: Long = -1L
     private var accumulatedPlayMs: Long = 0L
     private var qualifiedPlayRecordedForCurrent: Boolean = false
@@ -82,15 +81,25 @@ class PlaybackController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (isInternalQueueMutation) return
             val player = controller ?: return
+            val state = _uiState.value
+
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
+                state.playbackContext == PlaybackContext.SEARCH_ISOLATED &&
+                state.queue.size == 1 &&
+                !state.hasPlayNextPendingInIsolation
+            ) {
+                scope.launch(Dispatchers.Main) {
+                    exitSearchIsolationAndPlayNext()
+                }
+                return
+            }
+
             val newIndex = player.currentMediaItemIndex
             val queue = shuffleEngine.getQueue()
             val newTrack = queue.getOrNull(newIndex)
 
-            // Reset qualified play counter for the newly active track
             resetPlayQualification(newTrack?.id ?: -1L)
 
-            // Check if a manually queued Play Next item in SEARCH_ISOLATED has now started
-            val state = _uiState.value
             if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
                 val hasMoreItemsAfterCurrent = newIndex < queue.lastIndex
                 if (!hasMoreItemsAfterCurrent) {
@@ -132,7 +141,6 @@ class PlaybackController(
                 }
 
                 Player.STATE_ENDED -> {
-                    // Handle true no-repeat reshuffle when RepeatMode.ALL wraps in Shuffle mode
                     if (state.playbackContext == PlaybackContext.NORMAL &&
                         state.shuffleEnabled &&
                         userRepeatMode == RepeatModeState.ALL &&
@@ -145,7 +153,6 @@ class PlaybackController(
                     } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED &&
                         currentSettings.searchPlaybackMode == SearchPlaybackMode.STOP_AFTER_TRACK
                     ) {
-                        // Cleanly stop at beginning of track, ready for user replay
                         player.pause()
                         player.seekTo(player.currentMediaItemIndex, 0L)
                         _uiState.update { it.copy(isPlaying = false, positionMs = 0L) }
@@ -176,11 +183,9 @@ class PlaybackController(
                 mediaController.addListener(playerListener)
                 mediaController.shuffleModeEnabled = false
 
-                // Attempt session restoration once library has tracks
                 restoreLastSessionWhenReady()
                 startPositionTicker()
             } catch (_: Exception) {
-                // Retry once after short delay if service was still booting
                 delay(1_000L)
                 if (controller == null) {
                     connectToService()
@@ -195,7 +200,6 @@ class PlaybackController(
                 currentSettings = settings
                 val player = controller ?: return@collectLatest
                 val state = _uiState.value
-                // React immediately if user changes Search Playback Behavior while in SEARCH_ISOLATED
                 if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
                     if (!settings.searchPlaybackEnabled || settings.searchPlaybackMode == SearchPlaybackMode.NORMAL) {
                         _uiState.update {
@@ -238,7 +242,6 @@ class PlaybackController(
                         )
                     }
 
-                    // If current track metadata or artwork changed, update Media3 notification metadata in-place
                     if (oldCurrent != null && newCurrent != null &&
                         (oldCurrent.title != newCurrent.title ||
                             oldCurrent.artist != newCurrent.artist ||
@@ -267,7 +270,6 @@ class PlaybackController(
         if (hasRestoredSession) return
         val player = controller ?: return
 
-        // If service already holds active playback (e.g., Activity recreated while playing), do not overwrite
         if (player.mediaItemCount > 0) {
             hasRestoredSession = true
             return
@@ -364,12 +366,6 @@ class PlaybackController(
         }.ifEmpty { fallbackAllTracks }
     }
 
-    // ==================== Public Playback Actions ====================
-
-    /**
-     * Plays a track from any normal source (All Tracks, Playlist, Smart Playlist, Favorites, Folder).
-     * Automatically exits SEARCH_ISOLATED mode and restores the user's normal repeat preference.
-     */
     fun playFromList(
         tracks: List<Track>,
         startIndex: Int,
@@ -422,33 +418,39 @@ class PlaybackController(
         }
     }
 
-    /**
-     * Plays a track selected from Search results.
-     * Applies Smart Search Playback Behavior (SEARCH_ISOLATED) when enabled in Settings.
-     */
     fun playFromSearch(
         selectedTrack: Track,
         searchResults: List<Track>,
         query: String
     ) {
         val settings = currentSettings
-        val source = PlaybackSource(
+        val searchSource = PlaybackSource(
             type = PlaybackSourceType.SEARCH,
             sourceId = query,
             sourceTitle = query
         )
 
         if (!settings.searchPlaybackEnabled || settings.searchPlaybackMode == SearchPlaybackMode.NORMAL) {
-            val index = searchResults.indexOfFirst { it.id == selectedTrack.id }.coerceAtLeast(0)
+            val hasMultipleResults = searchResults.size > 1
+            val effectiveList = if (hasMultipleResults) {
+                searchResults
+            } else {
+                musicRepository.tracks.value.ifEmpty { listOf(selectedTrack) }
+            }
+            val effectiveSource = if (hasMultipleResults) {
+                searchSource
+            } else {
+                PlaybackSource(PlaybackSourceType.ALL_TRACKS)
+            }
+            val index = effectiveList.indexOfFirst { it.id == selectedTrack.id }.coerceAtLeast(0)
             playFromList(
-                tracks = searchResults.ifEmpty { listOf(selectedTrack) },
+                tracks = effectiveList,
                 startIndex = index,
-                source = source
+                source = effectiveSource
             )
             return
         }
 
-        // Enter SEARCH_ISOLATED mode with only the selected track in the active queue
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
             val (queue, activeIndex) = shuffleEngine.buildQueue(
@@ -479,7 +481,7 @@ class PlaybackController(
                     positionMs = 0L,
                     durationMs = selectedTrack.durationMs,
                     playbackContext = PlaybackContext.SEARCH_ISOLATED,
-                    playbackSource = source,
+                    playbackSource = searchSource,
                     hasPlayNextPendingInIsolation = false
                 )
             }
@@ -488,10 +490,6 @@ class PlaybackController(
         }
     }
 
-    /**
-     * Inserts [track] immediately after the currently playing track (currentIndex + 1).
-     * Works seamlessly in Normal mode, Shuffle mode, AND SEARCH_ISOLATED mode.
-     */
     fun playNext(track: Track) {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
@@ -524,8 +522,6 @@ class PlaybackController(
                     player.addMediaItem(safeInsertIndex, mediaItem)
                 }
 
-                // If we were in SEARCH_ISOLATED mode (e.g., repeating current search track),
-                // release REPEAT_MODE_ONE so the newly queued Play Next track actually plays next!
                 if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
                     applySearchIsolationPlayerMode(player, hasPendingPlayNext = true)
                 }
@@ -579,9 +575,9 @@ class PlaybackController(
             if (state.currentIndex + 1 < state.queue.size) {
                 player.seekToDefaultPosition(state.currentIndex + 1)
                 if (!player.isPlaying) player.play()
-            } else if (state.playbackContext == PlaybackContext.NORMAL &&
-                userRepeatMode == RepeatModeState.ALL
-            ) {
+            } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
+                exitSearchIsolationAndPlayNext()
+            } else if (userRepeatMode == RepeatModeState.ALL) {
                 if (state.shuffleEnabled && state.queue.size > 1) {
                     reshuffleAndRestartCycle(state.currentTrack?.id ?: -1L)
                 } else {
@@ -592,13 +588,68 @@ class PlaybackController(
         }
     }
 
+    private suspend fun exitSearchIsolationAndPlayNext() {
+        val player = controller ?: return
+        val state = _uiState.value
+        val currentTrack = state.currentTrack ?: return
+        val allTracks = musicRepository.tracks.value
+        if (allTracks.isEmpty()) return
+
+        val currentIdxInAll = allTracks.indexOfFirst { it.id == currentTrack.id }
+        val nextStartIndex = when {
+            allTracks.size == 1 -> 0
+            state.shuffleEnabled -> {
+                val candidates = allTracks.indices.filter { it != currentIdxInAll }
+                candidates.randomOrNull() ?: 0
+            }
+            currentIdxInAll >= 0 -> (currentIdxInAll + 1) % allTracks.size
+            else -> 0
+        }
+
+        val (queue, activeIndex) = shuffleEngine.buildQueue(
+            sourceTracks = allTracks,
+            startIndex = nextStartIndex,
+            enableShuffle = state.shuffleEnabled
+        )
+        val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItem(it) } }
+        val activeTrack = queue.getOrNull(activeIndex)
+
+        isInternalQueueMutation = true
+        try {
+            player.setMediaItems(mediaItems, activeIndex, 0L)
+            applyNormalPlayerRepeatMode(player)
+            player.prepare()
+            player.play()
+        } finally {
+            isInternalQueueMutation = false
+        }
+
+        resetPlayQualification(activeTrack?.id ?: -1L)
+
+        _uiState.update {
+            it.copy(
+                queue = queue,
+                currentIndex = activeIndex,
+                currentTrack = activeTrack,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = activeTrack?.durationMs ?: 0L,
+                repeatMode = userRepeatMode,
+                playbackContext = PlaybackContext.NORMAL,
+                playbackSource = PlaybackSource(PlaybackSourceType.ALL_TRACKS),
+                hasPlayNextPendingInIsolation = false
+            )
+        }
+
+        persistCurrentSessionAsync()
+    }
+
     fun skipToPrevious() {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
             val state = _uiState.value
             if (state.queue.isEmpty()) return@launch
 
-            // Standard music player UX: restart current track if > 3 seconds in
             if (player.currentPosition > 3_000L) {
                 player.seekTo(0L)
                 _uiState.update { it.copy(positionMs = 0L) }
@@ -617,9 +668,6 @@ class PlaybackController(
         }
     }
 
-    /**
-     * Used directly by NowPlaying HorizontalPager when user swipes between album covers.
-     */
     fun skipToQueueIndex(index: Int) {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
@@ -632,9 +680,6 @@ class PlaybackController(
         }
     }
 
-    /**
-     * Toggles true shuffle without interrupting the currently playing track.
-     */
     fun toggleShuffle() {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
@@ -662,7 +707,6 @@ class PlaybackController(
                 } else emptyList()
             }
 
-            // Mutate around the currently playing item so audio NEVER stutters
             isInternalQueueMutation = true
             try {
                 if (oldCurrentIdx + 1 < player.mediaItemCount) {
@@ -671,7 +715,6 @@ class PlaybackController(
                 if (oldCurrentIdx > 0) {
                     player.removeMediaItems(0, oldCurrentIdx)
                 }
-                // Now current track sits alone at index 0
                 if (beforeItems.isNotEmpty()) {
                     player.addMediaItems(0, beforeItems)
                 }
@@ -702,7 +745,6 @@ class PlaybackController(
             val state = _uiState.value
             userRepeatMode = userRepeatMode.next()
 
-            // If user manually changes repeat mode, respect it and exit search isolation lock
             val nextContext = if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED) {
                 PlaybackContext.NORMAL
             } else {
@@ -720,8 +762,6 @@ class PlaybackController(
             persistCurrentSessionAsync()
         }
     }
-
-    // ==================== Internal Helpers ====================
 
     private suspend fun reshuffleAndRestartCycle(lastPlayedTrackId: Long) {
         val player = controller ?: return
@@ -759,14 +799,12 @@ class PlaybackController(
         player.repeatMode = when (userRepeatMode) {
             RepeatModeState.OFF -> Player.REPEAT_MODE_OFF
             RepeatModeState.ONE -> Player.REPEAT_MODE_ONE
-            // In Shuffle + Repeat ALL, let STATE_ENDED fire so we generate a fresh no-repeat cycle
             RepeatModeState.ALL -> if (isShuffled) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ALL
         }
     }
 
     private fun applySearchIsolationPlayerMode(player: Player, hasPendingPlayNext: Boolean) {
         if (hasPendingPlayNext) {
-            // Allow advancing to the manually queued Play Next track
             player.repeatMode = Player.REPEAT_MODE_OFF
             return
         }
@@ -790,7 +828,6 @@ class PlaybackController(
 
                     _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
 
-                    // Track qualified playback duration (20s or 30% of track length)
                     val currentTrack = _uiState.value.currentTrack
                     if (currentTrack != null && !qualifiedPlayRecordedForCurrent) {
                         if (trackedPlayTrackId != currentTrack.id) {
