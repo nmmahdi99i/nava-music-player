@@ -20,7 +20,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.nava.music.domain.model.Track
@@ -36,13 +36,11 @@ data class DynamicArtworkPalette(
     val accent: Color,
     val onAccent: Color,
     val contentPrimary: Color,
-    val contentSecondary: Color
+    val contentSecondary: Color,
+    val glassSurface: Color,
+    val glassBorder: Color
 )
 
-/**
- * Extracts dominant artwork colors via AndroidX Palette API with guaranteed readable contrast
- * for Dark, AMOLED, and Light modes, smoothly animated over 500ms on track changes.
- */
 @Composable
 fun rememberDynamicArtworkPalette(
     track: Track?,
@@ -76,7 +74,7 @@ fun rememberDynamicArtworkPalette(
         )
     }
 
-    val animSpec = tween<Color>(durationMillis = 500)
+    val animSpec = tween<Color>(durationMillis = 480)
     val gradientTop by animateColorAsState(targetPalette.gradientTop, animSpec, label = "dynTop")
     val gradientMid by animateColorAsState(targetPalette.gradientMiddle, animSpec, label = "dynMid")
     val gradientBot by animateColorAsState(targetPalette.gradientBottom, animSpec, label = "dynBot")
@@ -84,6 +82,8 @@ fun rememberDynamicArtworkPalette(
     val onAccent by animateColorAsState(targetPalette.onAccent, animSpec, label = "dynOnAccent")
     val contentPrimary by animateColorAsState(targetPalette.contentPrimary, animSpec, label = "dynText1")
     val contentSecondary by animateColorAsState(targetPalette.contentSecondary, animSpec, label = "dynText2")
+    val glassSurface by animateColorAsState(targetPalette.glassSurface, animSpec, label = "dynGlassBg")
+    val glassBorder by animateColorAsState(targetPalette.glassBorder, animSpec, label = "dynGlassBorder")
 
     return DynamicArtworkPalette(
         gradientTop = gradientTop,
@@ -92,7 +92,9 @@ fun rememberDynamicArtworkPalette(
         accent = accent,
         onAccent = onAccent,
         contentPrimary = contentPrimary,
-        contentSecondary = contentSecondary
+        contentSecondary = contentSecondary,
+        glassSurface = glassSurface,
+        glassBorder = glassBorder
     )
 }
 
@@ -104,14 +106,14 @@ private suspend fun extractSeedColorFromTrack(context: Context, track: Track): C
                 ?.takeIf { it.exists() }
                 ?: track.artworkUri
 
-            val loader = ImageLoader(context)
             val request = ImageRequest.Builder(context)
                 .data(dataModel)
-                .size(160)
+                .size(140)
                 .allowHardware(false)
                 .build()
 
-            val result = loader.execute(request)
+            // استفاده از ImageLoader سراسری و کش‌شده به جای ساخت نمونه جدید در هر آهنگ
+            val result = context.imageLoader.execute(request)
             val bitmap: Bitmap? = (result as? SuccessResult)
                 ?.drawable
                 ?.let { it as? BitmapDrawable }
@@ -147,12 +149,12 @@ private fun buildContrastSafePalette(
     val sat = hsl[1]
 
     return if (isDark) {
-        val richSat = sat.coerceIn(0.28f, 0.72f)
-        val deepTop = Color(ColorUtils.HSLToColor(floatArrayOf(hue, richSat, if (isAmoled) 0.16f else 0.22f)))
-        val deepMid = Color(ColorUtils.HSLToColor(floatArrayOf(hue, richSat * 0.85f, if (isAmoled) 0.07f else 0.11f)))
-        val deepBottom = if (isAmoled) Color.Black else lerp(fallbackSurface, deepMid, 0.35f)
+        val richSat = sat.coerceIn(0.32f, 0.78f)
+        val deepTop = Color(ColorUtils.HSLToColor(floatArrayOf(hue, richSat, if (isAmoled) 0.18f else 0.25f)))
+        val deepMid = Color(ColorUtils.HSLToColor(floatArrayOf(hue, richSat * 0.85f, if (isAmoled) 0.08f else 0.12f)))
+        val deepBottom = if (isAmoled) Color.Black else lerp(fallbackSurface, deepMid, 0.38f)
 
-        val accentColor = Color(ColorUtils.HSLToColor(floatArrayOf(hue, sat.coerceIn(0.45f, 0.85f), 0.72f)))
+        val accentColor = Color(ColorUtils.HSLToColor(floatArrayOf(hue, sat.coerceIn(0.48f, 0.88f), 0.73f)))
         val onAccentColor = if (accentColor.luminance() > 0.45f) Color(0xFF11131A) else Color.White
 
         DynamicArtworkPalette(
@@ -162,16 +164,17 @@ private fun buildContrastSafePalette(
             accent = accentColor,
             onAccent = onAccentColor,
             contentPrimary = Color(0xFFF8FAFC),
-            contentSecondary = Color(0xFFB8C0D2)
+            contentSecondary = Color(0xFFBDC6D9),
+            glassSurface = Color.White.copy(alpha = 0.09f),
+            glassBorder = Color.White.copy(alpha = 0.17f)
         )
     } else {
-        // Light mode: ultra-clean soft pastel tint with guaranteed dark readable typography
-        val pastelSat = sat.coerceIn(0.20f, 0.55f)
-        val pastelTop = Color(ColorUtils.HSLToColor(floatArrayOf(hue, pastelSat, 0.89f)))
+        val pastelSat = sat.coerceIn(0.22f, 0.56f)
+        val pastelTop = Color(ColorUtils.HSLToColor(floatArrayOf(hue, pastelSat, 0.88f)))
         val pastelMid = Color(ColorUtils.HSLToColor(floatArrayOf(hue, pastelSat * 0.75f, 0.94f)))
-        val pastelBottom = Color(0xFFF9FAFD)
+        val pastelBottom = Color(0xFFF7F9FE)
 
-        val accentColor = Color(ColorUtils.HSLToColor(floatArrayOf(hue, sat.coerceIn(0.45f, 0.80f), 0.40f)))
+        val accentColor = Color(ColorUtils.HSLToColor(floatArrayOf(hue, sat.coerceIn(0.45f, 0.82f), 0.40f)))
         val onAccentColor = Color.White
 
         DynamicArtworkPalette(
@@ -180,8 +183,10 @@ private fun buildContrastSafePalette(
             gradientBottom = pastelBottom,
             accent = accentColor,
             onAccent = onAccentColor,
-            contentPrimary = Color(0xFF111827),
-            contentSecondary = Color(0xFF4B5563)
+            contentPrimary = Color(0xFF0F172A),
+            contentSecondary = Color(0xFF475569),
+            glassSurface = Color.White.copy(alpha = 0.62f),
+            glassBorder = Color.White.copy(alpha = 0.88f)
         )
     }
 }
