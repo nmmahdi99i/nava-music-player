@@ -197,4 +197,20 @@ interface MusicDao {
         clearAllMetadataOverrides()
         insertAllMetadataOverrides(overrides)
     }
+
+    // ==================== Cleanup on Device Deletion ====================
+
+    @Query("DELETE FROM playlist_tracks WHERE track_id = :trackId")
+    suspend fun removeTrackFromAllPlaylists(trackId: Long)
+
+    @Query("DELETE FROM track_stats WHERE track_id = :trackId")
+    suspend fun deleteTrackStats(trackId: Long)
+
+    @Transaction
+    suspend fun purgeTrackData(trackId: Long) {
+        removeTrackFromAllPlaylists(trackId)
+        removeFavorite(trackId)
+        deleteTrackStats(trackId)
+        deleteMetadataOverride(trackId)
+    }
 }
