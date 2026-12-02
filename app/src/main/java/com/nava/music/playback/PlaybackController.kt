@@ -35,6 +35,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal const val EXTRA_NAVA_TRACK_ID = "nava_track_id"
+
+internal fun buildMediaItemForTrack(track: Track): MediaItem {
+    val metadataBuilder = MediaMetadata.Builder()
+        .setTitle(track.title)
+        .setArtist(track.artist)
+        .setAlbumTitle(track.album)
+        .setExtras(Bundle().apply { putLong(EXTRA_NAVA_TRACK_ID, track.id) })
+
+    val customArtFile = track.customArtworkPath?.let(::File)?.takeIf { it.exists() }
+    if (customArtFile != null) {
+        try {
+            val bytes = customArtFile.readBytes()
+            metadataBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        } catch (_: Exception) {
+            metadataBuilder.setArtworkUri(track.artworkUri)
+        }
+    } else {
+        metadataBuilder.setArtworkUri(track.artworkUri)
+    }
+
+    return MediaItem.Builder()
+        .setMediaId(track.id.toString())
+        .setUri(track.contentUri)
+        .setMediaMetadata(metadataBuilder.build())
+        .build()
+}
+
 class PlaybackController(
     private val context: Context,
     private val musicRepository: MusicRepository,
@@ -43,11 +71,11 @@ class PlaybackController(
 ) {
 
     companion object {
-        private const val EXTRA_TRACK_ID = "nava_track_id"
         private const val POSITION_POLL_INTERVAL_MS = 250L
         private const val PERSIST_INTERVAL_TICKS = 12
         private const val QUALIFIED_PLAY_MIN_MS = 20_000L
         private const val QUALIFIED_PLAY_RATIO = 0.30
+        private const val FADE_OUT_WINDOW_MS = 5_000L
     }
 
     private val shuffleEngine = ShuffleEngine()
@@ -67,6 +95,7 @@ class PlaybackController(
     private var persistTickCounter: Int = 0
 
     private var positionTickerJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -82,6 +111,21 @@ class PlaybackController(
             if (isInternalQueueMutation) return
             val player = controller ?: return
             val state = _uiState.value
+
+            // تایمر خواب: توقف در پایان آهنگ فعلی
+            if (state.sleepAtEndOfTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                player.pause()
+                player.seekTo(player.currentMediaItemIndex, 0L)
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        positionMs = 0L,
+                        sleepAtEndOfTrack = false
+                    )
+                }
+                persistCurrentSessionAsync()
+                return
+            }
 
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
                 state.playbackContext == PlaybackContext.SEARCH_ISOLATED &&
@@ -141,7 +185,13 @@ class PlaybackController(
                 }
 
                 Player.STATE_ENDED -> {
-                    if (state.playbackContext == PlaybackContext.NORMAL &&
+                    if (state.sleepAtEndOfTrack) {
+                        player.pause()
+                        player.seekTo(player.currentMediaItemIndex, 0L)
+                        _uiState.update {
+                            it.copy(isPlaying = false, positionMs = 0L, sleepAtEndOfTrack = false)
+                        }
+                    } else if (state.playbackContext == PlaybackContext.NORMAL &&
                         state.shuffleEnabled &&
                         userRepeatMode == RepeatModeState.ALL &&
                         state.queue.size > 1
@@ -251,7 +301,7 @@ class PlaybackController(
                         val player = controller
                         if (player != null && curIdx in 0 until player.mediaItemCount) {
                             val updatedMediaItem = withContext(Dispatchers.IO) {
-                                buildMediaItem(newCurrent)
+                                buildMediaItemForTrack(newCurrent)
                             }
                             isInternalQueueMutation = true
                             try {
@@ -270,18 +320,57 @@ class PlaybackController(
         if (hasRestoredSession) return
         val player = controller ?: return
 
-        if (player.mediaItemCount > 0) {
-            hasRestoredSession = true
-            return
-        }
-
         val allTracks = musicRepository.tracks.value
         if (allTracks.isEmpty()) return
 
         val saved = settingsRepository.getPersistedPlaybackState()
-        hasRestoredSession = true
-
         userRepeatMode = saved.repeatMode
+
+        // اگر سرویس قبل از باز شدن UI (مثلاً از طریق دکمه نوتیفیکیشن) صف پخش را لود کرده، UI را دقیقاً با آن همگام کن
+        if (player.mediaItemCount > 0) {
+            hasRestoredSession = true
+            val byId = allTracks.associateBy { it.id }
+            val activeList = buildList {
+                for (i in 0 until player.mediaItemCount) {
+                    val id = player.getMediaItemAt(i).mediaId.toLongOrNull()
+                    val t = id?.let { byId[it] }
+                    if (t != null) add(t)
+                }
+            }
+            if (activeList.isNotEmpty()) {
+                val activeIdx = player.currentMediaItemIndex.coerceIn(0, activeList.lastIndex)
+                val (queue, _) = shuffleEngine.buildQueue(
+                    sourceTracks = activeList,
+                    startIndex = activeIdx,
+                    enableShuffle = false
+                )
+                val activeTrack = queue.getOrNull(activeIdx)
+                val source = PlaybackSource(
+                    type = saved.sourceType,
+                    sourceId = saved.sourceId,
+                    sourceTitle = saved.sourceTitle
+                )
+                resetPlayQualification(activeTrack?.id ?: -1L)
+                _uiState.update {
+                    it.copy(
+                        queue = queue,
+                        currentIndex = activeIdx,
+                        currentTrack = activeTrack,
+                        isPlaying = player.isPlaying,
+                        positionMs = player.currentPosition.coerceAtLeast(0L),
+                        durationMs = player.duration.takeIf { d -> d > 0L } ?: (activeTrack?.durationMs ?: 0L),
+                        shuffleEnabled = saved.shuffleEnabled,
+                        repeatMode = saved.repeatMode,
+                        playbackContext = PlaybackContext.NORMAL,
+                        playbackSource = source,
+                        playbackSpeed = player.playbackParameters.speed
+                    )
+                }
+            }
+            return
+        }
+
+        hasRestoredSession = true
         if (saved.lastTrackId == -1L) {
             _uiState.update {
                 it.copy(
@@ -303,7 +392,11 @@ class PlaybackController(
         } else {
             allTracks
         }
-        val trackIndex = effectiveList.indexOfFirst { it.id == saved.lastTrackId }
+        val trackIndex = if (effectiveList.getOrNull(saved.lastQueueIndex)?.id == saved.lastTrackId) {
+            saved.lastQueueIndex
+        } else {
+            effectiveList.indexOfFirst { it.id == saved.lastTrackId }
+        }
         if (trackIndex == -1) return
 
         val (queue, activeIndex) = shuffleEngine.buildQueue(
@@ -311,7 +404,7 @@ class PlaybackController(
             startIndex = trackIndex,
             enableShuffle = saved.shuffleEnabled
         )
-        val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItem(it) } }
+        val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItemForTrack(it) } }
         val activeTrack = queue.getOrNull(activeIndex)
         val safePosition = saved.lastPositionMs.coerceIn(0L, (activeTrack?.durationMs ?: Long.MAX_VALUE))
 
@@ -383,11 +476,12 @@ class PlaybackController(
                 startIndex = safeStart,
                 enableShuffle = enableShuffle
             )
-            val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItem(it) } }
+            val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItemForTrack(it) } }
             val activeTrack = queue.getOrNull(activeIndex)
 
             isInternalQueueMutation = true
             try {
+                player.volume = 1.0f
                 player.setMediaItems(mediaItems, activeIndex, 0L)
                 applyNormalPlayerRepeatMode(player)
                 player.prepare()
@@ -450,10 +544,11 @@ class PlaybackController(
                 startIndex = 0,
                 enableShuffle = false
             )
-            val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItem(it) } }
+            val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItemForTrack(it) } }
 
             isInternalQueueMutation = true
             try {
+                player.volume = 1.0f
                 player.setMediaItems(mediaItems, activeIndex, 0L)
                 applySearchIsolationPlayerMode(player, hasPendingPlayNext = false)
                 player.prepare()
@@ -497,7 +592,7 @@ class PlaybackController(
             }
 
             val mutation = shuffleEngine.insertPlayNext(track, state.currentIndex)
-            val mediaItem = withContext(Dispatchers.IO) { buildMediaItem(track) }
+            val mediaItem = withContext(Dispatchers.IO) { buildMediaItemForTrack(track) }
 
             isInternalQueueMutation = true
             try {
@@ -530,12 +625,83 @@ class PlaybackController(
         }
     }
 
+    fun handleDeletedTracks(deletedIds: Set<Long>) {
+        if (deletedIds.isEmpty()) return
+        scope.launch(Dispatchers.Main) {
+            val player = controller ?: return@launch
+            val state = _uiState.value
+            if (state.queue.isEmpty()) return@launch
+            if (state.queue.none { it.id in deletedIds }) return@launch
+
+            val wasPlaying = player.isPlaying
+            val currentWasDeleted = state.currentTrack?.id in deletedIds
+            val remaining = state.queue.filterNot { it.id in deletedIds }
+
+            if (remaining.isEmpty()) {
+                isInternalQueueMutation = true
+                try {
+                    player.stop()
+                    player.clearMediaItems()
+                } finally {
+                    isInternalQueueMutation = false
+                }
+                shuffleEngine.buildQueue(emptyList(), 0, false)
+                _uiState.update {
+                    PlaybackUiState(
+                        shuffleEnabled = it.shuffleEnabled,
+                        repeatMode = it.repeatMode,
+                        playbackSpeed = it.playbackSpeed
+                    )
+                }
+                return@launch
+            }
+
+            val nextIndex = if (currentWasDeleted) {
+                state.currentIndex.coerceIn(0, remaining.lastIndex)
+            } else {
+                remaining.indexOfFirst { it.id == state.currentTrack?.id }.coerceAtLeast(0)
+            }
+
+            val (newQueue, activeIdx) = shuffleEngine.buildQueue(
+                sourceTracks = remaining,
+                startIndex = nextIndex,
+                enableShuffle = false
+            )
+            val mediaItems = withContext(Dispatchers.IO) { newQueue.map { buildMediaItemForTrack(it) } }
+            val activeTrack = newQueue.getOrNull(activeIdx)
+            val keepPos = if (currentWasDeleted) 0L else player.currentPosition.coerceAtLeast(0L)
+
+            isInternalQueueMutation = true
+            try {
+                player.setMediaItems(mediaItems, activeIdx, keepPos)
+                applyNormalPlayerRepeatMode(player)
+                player.prepare()
+                if (wasPlaying) player.play() else player.pause()
+            } finally {
+                isInternalQueueMutation = false
+            }
+
+            _uiState.update {
+                it.copy(
+                    queue = newQueue,
+                    currentIndex = activeIdx,
+                    currentTrack = activeTrack,
+                    isPlaying = wasPlaying,
+                    positionMs = keepPos,
+                    durationMs = activeTrack?.durationMs ?: 0L
+                )
+            }
+            persistCurrentSessionAsync()
+        }
+    }
+
     fun togglePlayPause() {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
             if (player.isPlaying) {
                 player.pause()
             } else {
+                player.volume = 1.0f
                 if (player.playbackState == Player.STATE_ENDED) {
                     player.seekTo(player.currentMediaItemIndex, 0L)
                 }
@@ -555,6 +721,77 @@ class PlaybackController(
             player.seekTo(clamped)
             _uiState.update { it.copy(positionMs = clamped) }
             persistCurrentPositionAsync()
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        scope.launch(Dispatchers.Main) {
+            controller?.setPlaybackSpeed(clamped)
+            _uiState.update { it.copy(playbackSpeed = clamped) }
+        }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        if (minutes <= 0) return
+        val totalMs = minutes.toLong() * 60_000L
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = totalMs,
+                sleepAtEndOfTrack = false
+            )
+        }
+        sleepTimerJob = scope.launch(Dispatchers.Main) {
+            var remaining = totalMs
+            while (remaining > 0L && isActive) {
+                val step = if (remaining <= FADE_OUT_WINDOW_MS) 250L else 1_000L
+                delay(step)
+                remaining = (remaining - step).coerceAtLeast(0L)
+                _uiState.update { it.copy(sleepTimerRemainingMs = remaining) }
+
+                // فید نرم صدا در ۵ ثانیه پایانی
+                if (remaining <= FADE_OUT_WINDOW_MS) {
+                    val fraction = (remaining.toFloat() / FADE_OUT_WINDOW_MS.toFloat()).coerceIn(0.05f, 1.0f)
+                    controller?.volume = fraction
+                }
+            }
+            if (isActive) {
+                controller?.pause()
+                controller?.volume = 1.0f
+                _uiState.update {
+                    it.copy(
+                        isPlaying = false,
+                        sleepTimerRemainingMs = 0L,
+                        sleepAtEndOfTrack = false
+                    )
+                }
+                persistCurrentPositionAsync()
+            }
+        }
+    }
+
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        controller?.volume = 1.0f
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = 0L,
+                sleepAtEndOfTrack = enabled
+            )
+        }
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        controller?.volume = 1.0f
+        _uiState.update {
+            it.copy(
+                sleepTimerRemainingMs = 0L,
+                sleepAtEndOfTrack = false
+            )
         }
     }
 
@@ -605,7 +842,7 @@ class PlaybackController(
             startIndex = nextStartIndex,
             enableShuffle = state.shuffleEnabled
         )
-        val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItem(it) } }
+        val mediaItems = withContext(Dispatchers.IO) { queue.map { buildMediaItemForTrack(it) } }
         val activeTrack = queue.getOrNull(activeIndex)
 
         isInternalQueueMutation = true
@@ -693,11 +930,11 @@ class PlaybackController(
             )
 
             val beforeItems = withContext(Dispatchers.IO) {
-                newQueue.subList(0, newCurrentIdx).map { buildMediaItem(it) }
+                newQueue.subList(0, newCurrentIdx).map { buildMediaItemForTrack(it) }
             }
             val afterItems = withContext(Dispatchers.IO) {
                 if (newCurrentIdx + 1 < newQueue.size) {
-                    newQueue.subList(newCurrentIdx + 1, newQueue.size).map { buildMediaItem(it) }
+                    newQueue.subList(newCurrentIdx + 1, newQueue.size).map { buildMediaItemForTrack(it) }
                 } else emptyList()
             }
 
@@ -761,7 +998,7 @@ class PlaybackController(
         val player = controller ?: return
         val newCycle = shuffleEngine.reshuffleForNewCycle(lastPlayedTrackId)
         if (newCycle.isEmpty()) return
-        val mediaItems = withContext(Dispatchers.IO) { newCycle.map { buildMediaItem(it) } }
+        val mediaItems = withContext(Dispatchers.IO) { newCycle.map { buildMediaItemForTrack(it) } }
         val firstTrack = newCycle.first()
 
         isInternalQueueMutation = true
@@ -862,13 +1099,15 @@ class PlaybackController(
         val state = _uiState.value
         val track = state.currentTrack ?: return
         val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: state.positionMs
+        val qIdx = state.currentIndex.coerceAtLeast(0)
         scope.launch(Dispatchers.IO) {
             settingsRepository.savePlaybackSession(
                 trackId = track.id,
                 positionMs = pos,
                 source = state.playbackSource,
                 shuffleEnabled = state.shuffleEnabled,
-                repeatMode = userRepeatMode
+                repeatMode = userRepeatMode,
+                queueIndex = qIdx
             )
         }
     }
@@ -879,31 +1118,5 @@ class PlaybackController(
         scope.launch(Dispatchers.IO) {
             settingsRepository.savePlaybackPositionOnly(pos)
         }
-    }
-
-    private fun buildMediaItem(track: Track): MediaItem {
-        val metadataBuilder = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(track.album)
-            .setExtras(Bundle().apply { putLong(EXTRA_TRACK_ID, track.id) })
-
-        val customArtFile = track.customArtworkPath?.let(::File)?.takeIf { it.exists() }
-        if (customArtFile != null) {
-            try {
-                val bytes = customArtFile.readBytes()
-                metadataBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-            } catch (_: Exception) {
-                metadataBuilder.setArtworkUri(track.artworkUri)
-            }
-        } else {
-            metadataBuilder.setArtworkUri(track.artworkUri)
-        }
-
-        return MediaItem.Builder()
-            .setMediaId(track.id.toString())
-            .setUri(track.contentUri)
-            .setMediaMetadata(metadataBuilder.build())
-            .build()
     }
 }
