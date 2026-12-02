@@ -7,11 +7,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nava.music.data.backup.BackupManager
+import com.nava.music.data.local.LyricsHelper
 import com.nava.music.data.local.prefs.SettingsRepository
 import com.nava.music.data.repository.MusicRepository
 import com.nava.music.domain.model.AppLanguage
 import com.nava.music.domain.model.AppSettings
 import com.nava.music.domain.model.AudioFolder
+import com.nava.music.domain.model.EqualizerUiState
 import com.nava.music.domain.model.FolderFilterMode
 import com.nava.music.domain.model.LocateTrackRequest
 import com.nava.music.domain.model.PlaybackSource
@@ -22,6 +24,7 @@ import com.nava.music.domain.model.SmartPlaylistType
 import com.nava.music.domain.model.ThemeMode
 import com.nava.music.domain.model.Track
 import com.nava.music.domain.model.UserPlaylist
+import com.nava.music.playback.AudioEffectsManager
 import com.nava.music.playback.PlaybackController
 import com.nava.music.ui.theme.AppStrings
 import com.nava.music.ui.theme.EnglishStrings
@@ -39,13 +42,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class BottomNavTab {
     TRACKS,
     PLAYLISTS,
-    FOLDERS,
-    SEARCH
+    FOLDERS
 }
 
 @Immutable
@@ -61,7 +64,9 @@ class MainViewModel(
     private val musicRepository: MusicRepository,
     private val settingsRepository: SettingsRepository,
     private val playbackController: PlaybackController,
-    private val backupManager: BackupManager
+    private val backupManager: BackupManager,
+    private val audioEffectsManager: AudioEffectsManager,
+    private val lyricsHelper: LyricsHelper
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow.stateIn(
@@ -71,11 +76,13 @@ class MainViewModel(
     )
 
     val tracks: StateFlow<List<Track>> = musicRepository.tracks
+    val isRefreshing: StateFlow<Boolean> = musicRepository.isRefreshing
     val favoriteTracks: StateFlow<List<Track>> = musicRepository.favoriteTracks
     val userPlaylists: StateFlow<List<UserPlaylist>> = musicRepository.userPlaylists
     val visibleFolders: StateFlow<List<AudioFolder>> = musicRepository.visibleFolders
     val allDeviceFolders: StateFlow<List<AudioFolder>> = musicRepository.allDeviceFolders
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
+    val equalizerState: StateFlow<EqualizerUiState> = audioEffectsManager.state
 
     private val _activeTab = MutableStateFlow(BottomNavTab.TRACKS)
     val activeTab: StateFlow<BottomNavTab> = _activeTab.asStateFlow()
@@ -95,6 +102,12 @@ class MainViewModel(
     private val _addToPlaylistTrack = MutableStateFlow<Track?>(null)
     val addToPlaylistTrack: StateFlow<Track?> = _addToPlaylistTrack.asStateFlow()
 
+    private val _isBatchAddToPlaylistOpen = MutableStateFlow(false)
+    val isBatchAddToPlaylistOpen: StateFlow<Boolean> = _isBatchAddToPlaylistOpen.asStateFlow()
+
+    private val _isInlineSearchActive = MutableStateFlow(false)
+    val isInlineSearchActive: StateFlow<Boolean> = _isInlineSearchActive.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -105,6 +118,18 @@ class MainViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    private val _selectedTrackIds = MutableStateFlow<Set<Long>>(emptySet())
+    val selectedTrackIds: StateFlow<Set<Long>> = _selectedTrackIds.asStateFlow()
+
+    private val _pendingDeleteTracks = MutableStateFlow<List<Track>>(emptyList())
+    val pendingDeleteTracks: StateFlow<List<Track>> = _pendingDeleteTracks.asStateFlow()
+
+    private val _currentLyrics = MutableStateFlow<String?>(null)
+    val currentLyrics: StateFlow<String?> = _currentLyrics.asStateFlow()
+
+    private val _isLyricsLoading = MutableStateFlow(false)
+    val isLyricsLoading: StateFlow<Boolean> = _isLyricsLoading.asStateFlow()
 
     private val _locateRequest = MutableStateFlow<LocateTrackRequest?>(null)
     val locateRequest: StateFlow<LocateTrackRequest?> = _locateRequest.asStateFlow()
@@ -129,20 +154,27 @@ class MainViewModel(
     fun selectTab(tab: BottomNavTab) {
         _isSettingsOpen.value = false
         _detailDestination.value = null
+        clearSelection()
+        if (tab != BottomNavTab.TRACKS) {
+            _isInlineSearchActive.value = false
+        }
         _activeTab.value = tab
     }
 
     fun openDetail(destination: DetailDestination) {
         _isSettingsOpen.value = false
+        clearSelection()
         _detailDestination.value = destination
     }
 
     fun closeDetail() {
+        clearSelection()
         _detailDestination.value = null
     }
 
     fun openSettings() {
         _isNowPlayingOpen.value = false
+        clearSelection()
         _isSettingsOpen.value = true
     }
 
@@ -176,12 +208,109 @@ class MainViewModel(
         _addToPlaylistTrack.value = null
     }
 
+    fun openBatchAddToPlaylist() {
+        if (_selectedTrackIds.value.isNotEmpty()) {
+            _isBatchAddToPlaylistOpen.value = true
+        }
+    }
+
+    fun closeBatchAddToPlaylist() {
+        _isBatchAddToPlaylistOpen.value = false
+    }
+
+    fun openInlineSearch() {
+        clearSelection()
+        _activeTab.value = BottomNavTab.TRACKS
+        _detailDestination.value = null
+        _isInlineSearchActive.value = true
+    }
+
+    fun closeInlineSearch() {
+        _isInlineSearchActive.value = false
+        _searchQuery.value = ""
+    }
+
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
     }
 
     fun refreshLibrary() {
         musicRepository.refreshLibrary()
+    }
+
+    // ==================== Multi-Select ====================
+
+    fun toggleTrackSelection(trackId: Long) {
+        _selectedTrackIds.update { current ->
+            if (trackId in current) current - trackId else current + trackId
+        }
+    }
+
+    fun selectAllTracks(ids: List<Long>) {
+        _selectedTrackIds.value = ids.toSet()
+    }
+
+    fun clearSelection() {
+        _selectedTrackIds.value = emptySet()
+    }
+
+    fun addSelectedTracksToPlaylist(playlist: UserPlaylist) {
+        val ids = _selectedTrackIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            musicRepository.addTracksToPlaylist(playlist.id, ids)
+            emitMessage(currentStrings().addedTracksToPlaylist(ids.size, playlist.name))
+            clearSelection()
+        }
+    }
+
+    fun createPlaylistWithSelected(name: String) {
+        val ids = _selectedTrackIds.value.toList()
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || ids.isEmpty()) return
+        viewModelScope.launch {
+            val playlistId = musicRepository.createPlaylist(trimmed)
+            musicRepository.addTracksToPlaylist(playlistId, ids)
+            emitMessage(currentStrings().addedTracksToPlaylist(ids.size, trimmed))
+            clearSelection()
+        }
+    }
+
+    // ==================== Device File Deletion ====================
+
+    fun requestDeleteTracks(tracksToDelete: List<Track>) {
+        if (tracksToDelete.isNotEmpty()) {
+            _pendingDeleteTracks.value = tracksToDelete
+        }
+    }
+
+    fun dismissDeleteRequest() {
+        _pendingDeleteTracks.value = emptyList()
+    }
+
+    fun createDeleteIntentSender(trackIds: List<Long>): IntentSender? =
+        musicRepository.createMediaStoreDeleteIntentSender(trackIds)
+
+    fun executeLegacyDelete(trackIds: List<Long>) {
+        viewModelScope.launch {
+            val count = musicRepository.deleteTracksLegacy(trackIds)
+            if (count > 0) {
+                finalizeDeletedTracks(trackIds)
+            } else {
+                emitMessage(currentStrings().deleteFailed)
+            }
+            dismissDeleteRequest()
+        }
+    }
+
+    fun finalizeDeletedTracks(trackIds: List<Long>) {
+        viewModelScope.launch {
+            playbackController.handleDeletedTracks(trackIds.toSet())
+            musicRepository.cleanupAfterDeviceDelete(trackIds)
+            clearSelection()
+            dismissDeleteRequest()
+            emitMessage(currentStrings().tracksDeletedSuccess(trackIds.size))
+        }
     }
 
     // ==================== Locate Current Track (Location Pin) ====================
@@ -191,14 +320,14 @@ class MainViewModel(
         val currentTrack = state.currentTrack ?: return
         val source = state.playbackSource
 
-        // 1. Smoothly collapse Now Playing & Settings
         _isNowPlayingOpen.value = false
         _isSettingsOpen.value = false
+        clearSelection()
 
-        // 2. Navigate directly to exact playback origin
         when (source.type) {
             PlaybackSourceType.ALL_TRACKS -> {
                 _detailDestination.value = null
+                _isInlineSearchActive.value = false
                 _activeTab.value = BottomNavTab.TRACKS
             }
 
@@ -228,7 +357,6 @@ class MainViewModel(
                         title = existingPlaylist.name
                     )
                 } else {
-                    // Playlist was deleted
                     emitMessage(currentStrings().trackNotFoundInSource)
                     return
                 }
@@ -244,14 +372,16 @@ class MainViewModel(
 
             PlaybackSourceType.SEARCH -> {
                 _detailDestination.value = null
-                _activeTab.value = BottomNavTab.SEARCH
-                if (source.sourceId.isNotBlank() && _searchQuery.value != source.sourceId) {
-                    _searchQuery.value = source.sourceId
-                }
+                _activeTab.value = BottomNavTab.TRACKS
+                _isInlineSearchActive.value = false
+                _locateRequest.value = LocateTrackRequest(
+                    trackId = currentTrack.id,
+                    source = PlaybackSource(PlaybackSourceType.ALL_TRACKS)
+                )
+                return
             }
         }
 
-        // 3. Emit locate request for destination LazyColumn to center-scroll & glow-highlight
         _locateRequest.value = LocateTrackRequest(
             trackId = currentTrack.id,
             source = source
@@ -322,6 +452,42 @@ class MainViewModel(
     fun skipToQueueIndex(index: Int) = playbackController.skipToQueueIndex(index)
     fun toggleShuffle() = playbackController.toggleShuffle()
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
+    fun setPlaybackSpeed(speed: Float) = playbackController.setPlaybackSpeed(speed)
+    fun startSleepTimer(minutes: Int) {
+        playbackController.startSleepTimer(minutes)
+        emitMessage(currentStrings().sleepTimerSetMinutes(minutes))
+    }
+    fun setSleepAtEndOfTrack(enabled: Boolean) {
+        playbackController.setSleepAtEndOfTrack(enabled)
+        if (enabled) emitMessage(currentStrings().sleepAtEndOfTrack)
+    }
+    fun cancelSleepTimer() {
+        playbackController.cancelSleepTimer()
+        emitMessage(currentStrings().sleepTimerCancelled)
+    }
+
+    // ==================== Equalizer & Lyrics ====================
+
+    fun setEqEnabled(enabled: Boolean) = audioEffectsManager.setEnabled(enabled)
+    fun setEqBandLevel(bandIndex: Int, levelMb: Int) = audioEffectsManager.setBandLevel(bandIndex, levelMb)
+    fun applyEqPreset(presetIndex: Int) = audioEffectsManager.applyPreset(presetIndex)
+    fun setBassBoost(strength: Int) = audioEffectsManager.setBassBoost(strength)
+
+    fun loadLyricsForTrack(track: Track) {
+        viewModelScope.launch {
+            _isLyricsLoading.value = true
+            _currentLyrics.value = lyricsHelper.loadLyrics(track.id, track.contentUri)
+            _isLyricsLoading.value = false
+        }
+    }
+
+    fun saveLyricsForTrack(trackId: Long, text: String) {
+        viewModelScope.launch {
+            lyricsHelper.saveCustomLyrics(trackId, text)
+            _currentLyrics.value = text.trim().ifBlank { null }
+            emitMessage(currentStrings().lyricsSaved)
+        }
+    }
 
     // ==================== Favorites & Playlists ====================
 
@@ -462,6 +628,10 @@ class MainViewModel(
         viewModelScope.launch { settingsRepository.setMinDurationSeconds(seconds) }
     }
 
+    fun setAutoPlayOnBluetooth(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoPlayOnBluetooth(enabled) }
+    }
+
     fun exportBackup(destinationUri: Uri) {
         viewModelScope.launch {
             backupManager.exportBackupToUri(destinationUri)
@@ -485,7 +655,9 @@ class MainViewModel(
         private val musicRepository: MusicRepository,
         private val settingsRepository: SettingsRepository,
         private val playbackController: PlaybackController,
-        private val backupManager: BackupManager
+        private val backupManager: BackupManager,
+        private val audioEffectsManager: AudioEffectsManager,
+        private val lyricsHelper: LyricsHelper
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -493,7 +665,9 @@ class MainViewModel(
                 musicRepository = musicRepository,
                 settingsRepository = settingsRepository,
                 playbackController = playbackController,
-                backupManager = backupManager
+                backupManager = backupManager,
+                audioEffectsManager = audioEffectsManager,
+                lyricsHelper = lyricsHelper
             ) as T
         }
     }
