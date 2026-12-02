@@ -5,10 +5,6 @@ import androidx.compose.runtime.compositionLocalOf
 import com.nava.music.domain.model.SmartPlaylistType
 import java.util.Locale
 
-/**
- * Wraps dynamic user/track text with Unicode First-Strong Isolate (FSI / PDI) marks
- * so Persian and English titles/artists never scramble each other's layout order.
- */
 fun bidiSafeText(text: String): String {
     if (text.isEmpty()) return ""
     return "\u2068$text\u2069"
@@ -51,6 +47,7 @@ data class AppStrings(
     val addedToPlayNext: (String) -> String,
     val addToPlaylist: String,
     val addedToPlaylist: (String) -> String,
+    val addedTracksToPlaylist: (Int, String) -> String,
     val removeFromPlaylist: String,
     val addToFavorites: String,
     val removeFromFavorites: String,
@@ -60,6 +57,44 @@ data class AppStrings(
     val noTracksTitle: String,
     val noTracksSubtitle: String,
     val refreshLibrary: String,
+    // Delete & Multi-select
+    val deleteFromDevice: String,
+    val deleteTrackTitle: String,
+    val deleteTracksMessage: (Int) -> String,
+    val tracksDeletedSuccess: (Int) -> String,
+    val deleteFailed: String,
+    val selectedCount: (Int) -> String,
+    val selectAll: String,
+    // Sleep Timer, Speed, Equalizer, Lyrics
+    val sleepTimer: String,
+    val sleepTimerMinutes: (Int) -> String,
+    val sleepAtEndOfTrack: String,
+    val sleepTimerSetMinutes: (Int) -> String,
+    val sleepTimerCancelled: String,
+    val turnOffTimer: String,
+    val playbackSpeed: String,
+    val equalizer: String,
+    val equalizerEnable: String,
+    val equalizerNotSupported: String,
+    val bassBoost: String,
+    val eqPresetFlat: String,
+    val eqPresetBass: String,
+    val eqPresetPop: String,
+    val eqPresetRock: String,
+    val eqPresetClassical: String,
+    val eqPresetVocal: String,
+    val eqPresetCustom: String,
+    val lyrics: String,
+    val noLyricsFound: String,
+    val editLyrics: String,
+    val lyricsPlaceholder: String,
+    val lyricsSaved: String,
+    // Bluetooth & Audio Settings
+    val settingsAudioDrive: String,
+    val bluetoothAutoPlayTitle: String,
+    val bluetoothAutoPlaySubtitle: String,
+    val openEqualizerTitle: String,
+    val openEqualizerSubtitle: String,
     // Playlists
     val smartPlaylists: String,
     val myPlaylists: String,
@@ -162,6 +197,10 @@ data class AppStrings(
         SmartPlaylistType.RECENTLY_PLAYED -> smartRecentlyPlayedDesc
         SmartPlaylistType.FORGOTTEN -> smartForgottenDesc
     }
+
+    fun eqPresetNames(): List<String> = listOf(
+        eqPresetFlat, eqPresetBass, eqPresetPop, eqPresetRock, eqPresetClassical, eqPresetVocal
+    )
 }
 
 val PersianStrings = AppStrings(
@@ -188,6 +227,7 @@ val PersianStrings = AppStrings(
     addedToPlayNext = { title -> "«${bidiSafeText(title)}» در نوبت پخش بعدی قرار گرفت" },
     addToPlaylist = "افزودن به پلی‌لیست",
     addedToPlaylist = { name -> "به پلی‌لیست «${bidiSafeText(name)}» اضافه شد" },
+    addedTracksToPlaylist = { count, name -> "$count آهنگ به پلی‌لیست «${bidiSafeText(name)}» اضافه شد" },
     removeFromPlaylist = "حذف از این پلی‌لیست",
     addToFavorites = "افزودن به علاقه‌مندی‌ها",
     removeFromFavorites = "حذف از علاقه‌مندی‌ها",
@@ -195,8 +235,49 @@ val PersianStrings = AppStrings(
     locateInList = "پیدا کردن آهنگ در لیست",
     trackNotFoundInSource = "این آهنگ دیگر در لیست مبدأ وجود ندارد یا فیلتر شده است.",
     noTracksTitle = "آهنگی یافت نشد",
-    noTracksSubtitle = "فایل صوتی متناسب با فیلترهای فعلی پیدا نشد. می‌توانید فیلتر پوشه یا مدت‌زمان را در تنظیمات بررسی کنید.",
+    noTracksSubtitle = "فایل صوتی متناسب با فیلترهای فعلی پیدا نشد. برای بروزرسانی صفحه را به پایین بکشید.",
     refreshLibrary = "بروزرسانی کتابخانه",
+    deleteFromDevice = "حذف از دستگاه",
+    deleteTrackTitle = "حذف دائمی از گوشی",
+    deleteTracksMessage = { count ->
+        if (count == 1) "آیا مطمئن هستید که می‌خواهید این فایل صوتی را برای همیشه از حافظه گوشی پاک کنید؟"
+        else "آیا مطمئن هستید که می‌خواهید $count فایل صوتی انتخاب‌شده را برای همیشه از حافظه گوشی پاک کنید؟"
+    },
+    tracksDeletedSuccess = { count ->
+        if (count == 1) "آهنگ با موفقیت از دستگاه حذف شد."
+        else "$count آهنگ با موفقیت از دستگاه حذف شد."
+    },
+    deleteFailed = "حذف فایل انجام نشد یا مجوز آن رد شد.",
+    selectedCount = { count -> "$count انتخاب‌شده" },
+    selectAll = "انتخاب همه",
+    sleepTimer = "تایمر خواب",
+    sleepTimerMinutes = { min -> "$min دقیقه" },
+    sleepAtEndOfTrack = "پایان همین آهنگ",
+    sleepTimerSetMinutes = { min -> "تایمر خواب روی $min دقیقه تنظیم شد" },
+    sleepTimerCancelled = "تایمر خواب خاموش شد",
+    turnOffTimer = "خاموش کردن تایمر",
+    playbackSpeed = "سرعت پخش",
+    equalizer = "اکولایزر",
+    equalizerEnable = "فعال‌سازی اکولایزر",
+    equalizerNotSupported = "این دستگاه از اکولایزر داخلی پشتیبانی نمی‌کند یا ابتدا آهنگی پخش کنید.",
+    bassBoost = "تقویت باس (Bass Boost)",
+    eqPresetFlat = "عادی",
+    eqPresetBass = "باس سنگین",
+    eqPresetPop = "پاپ",
+    eqPresetRock = "راک",
+    eqPresetClassical = "کلاسیک",
+    eqPresetVocal = "وکال",
+    eqPresetCustom = "سفارشی",
+    lyrics = "متن آهنگ",
+    noLyricsFound = "متنی داخل این فایل صوتی ثبت نشده است. می‌توانید متن آهنگ را دستی اضافه کنید.",
+    editLyrics = "افزودن / ویرایش متن",
+    lyricsPlaceholder = "متن آهنگ را اینجا بنویسید یا پیست کنید...",
+    lyricsSaved = "متن آهنگ ذخیره شد.",
+    settingsAudioDrive = "صدا، هندزفری و خودرو",
+    bluetoothAutoPlayTitle = "پخش خودکار با اتصال بلوتوث",
+    bluetoothAutoPlaySubtitle = "شروع خودکار ادامه پخش به محض اتصال به ضبط ماشین یا هدفون بلوتوثی",
+    openEqualizerTitle = "اکولایزر ۵ بانده و تقویت باس",
+    openEqualizerSubtitle = "تنظیم حرفه‌ای فرکانس صدا و حالت‌های آماده",
     smartPlaylists = "پلی‌لیست‌های هوشمند",
     myPlaylists = "پلی‌لیست‌های من",
     favorites = "علاقه‌مندی‌ها",
@@ -240,9 +321,9 @@ val PersianStrings = AppStrings(
     mediaStoreWriteDenied = "تغییرات داخل برنامه ذخیره شد (اجازه ویرایش فایل اصلی داده نشد).",
     settingsAppearance = "ظاهر و زبان",
     themeTitle = "تم برنامه",
-    themeDark = "تاریک (پیش‌فرض)",
+    themeDark = "تاریک شیشه‌ای",
     themeAmoled = "تمام‌مشکی (AMOLED)",
-    themeLight = "روشن",
+    themeLight = "روشن شیشه‌ای",
     themeSystem = "هماهنگ با سیستم",
     languageTitle = "زبان رابط کاربری",
     languagePersian = "فارسی",
@@ -304,6 +385,7 @@ val EnglishStrings = AppStrings(
     addedToPlayNext = { title -> "\"${bidiSafeText(title)}\" will play next" },
     addToPlaylist = "Add to Playlist",
     addedToPlaylist = { name -> "Added to \"${bidiSafeText(name)}\"" },
+    addedTracksToPlaylist = { count, name -> "Added $count tracks to \"${bidiSafeText(name)}\"" },
     removeFromPlaylist = "Remove from Playlist",
     addToFavorites = "Add to Favorites",
     removeFromFavorites = "Remove from Favorites",
@@ -311,8 +393,49 @@ val EnglishStrings = AppStrings(
     locateInList = "Locate Track in List",
     trackNotFoundInSource = "This track is no longer available in its source list or has been filtered out.",
     noTracksTitle = "No Tracks Found",
-    noTracksSubtitle = "No audio files matched your active filters. Check folder or duration filters in Settings.",
+    noTracksSubtitle = "No audio files matched your active filters. Pull down to refresh.",
     refreshLibrary = "Refresh Library",
+    deleteFromDevice = "Delete from Device",
+    deleteTrackTitle = "Delete Permanently",
+    deleteTracksMessage = { count ->
+        if (count == 1) "Permanently delete this audio file from your device storage?"
+        else "Permanently delete $count selected audio files from your device storage?"
+    },
+    tracksDeletedSuccess = { count ->
+        if (count == 1) "Track deleted from device."
+        else "$count tracks deleted from device."
+    },
+    deleteFailed = "Could not delete file or permission was denied.",
+    selectedCount = { count -> "$count selected" },
+    selectAll = "Select All",
+    sleepTimer = "Sleep Timer",
+    sleepTimerMinutes = { min -> "$min min" },
+    sleepAtEndOfTrack = "End of current track",
+    sleepTimerSetMinutes = { min -> "Sleep timer set for $min min" },
+    sleepTimerCancelled = "Sleep timer turned off",
+    turnOffTimer = "Turn off timer",
+    playbackSpeed = "Playback Speed",
+    equalizer = "Equalizer",
+    equalizerEnable = "Enable Equalizer",
+    equalizerNotSupported = "Equalizer is not available yet. Start playing a track first.",
+    bassBoost = "Bass Boost",
+    eqPresetFlat = "Flat",
+    eqPresetBass = "Bass Boost",
+    eqPresetPop = "Pop",
+    eqPresetRock = "Rock",
+    eqPresetClassical = "Classical",
+    eqPresetVocal = "Vocal",
+    eqPresetCustom = "Custom",
+    lyrics = "Lyrics",
+    noLyricsFound = "No embedded lyrics found for this track. You can add lyrics manually.",
+    editLyrics = "Add / Edit Lyrics",
+    lyricsPlaceholder = "Write or paste lyrics here...",
+    lyricsSaved = "Lyrics saved.",
+    settingsAudioDrive = "Audio & Driving",
+    bluetoothAutoPlayTitle = "Auto-play on Bluetooth Connect",
+    bluetoothAutoPlaySubtitle = "Automatically resume music when connecting to car stereo or Bluetooth headphones",
+    openEqualizerTitle = "5-Band Equalizer & Bass Boost",
+    openEqualizerSubtitle = "Fine-tune audio frequencies and sound presets",
     smartPlaylists = "Smart Playlists",
     myPlaylists = "My Playlists",
     favorites = "Favorites",
@@ -356,9 +479,9 @@ val EnglishStrings = AppStrings(
     mediaStoreWriteDenied = "Saved inside app (file write permission not granted).",
     settingsAppearance = "Appearance & Language",
     themeTitle = "App Theme",
-    themeDark = "Dark (Default)",
+    themeDark = "Dark Glass",
     themeAmoled = "AMOLED Pure Black",
-    themeLight = "Light",
+    themeLight = "Light Glass",
     themeSystem = "System Default",
     languageTitle = "Interface Language",
     languagePersian = "فارسی",
