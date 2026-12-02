@@ -7,7 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,12 +22,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QueuePlayNext
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -54,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nava.music.domain.model.Track
+import com.nava.music.ui.theme.LocalGlassTokens
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
 import com.nava.music.ui.theme.formatDuration
@@ -71,16 +75,20 @@ fun TrackRow(
     onAddToPlaylist: () -> Unit,
     onEditMetadata: () -> Unit,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    onDeleteFromDevice: (() -> Unit)? = null,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
+    val glass = LocalGlassTokens.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
     var menuExpanded by remember { mutableStateOf(false) }
 
-    // Safe physical swipe-right gesture (with 36dp left/right edge deadzone to avoid Android Back gesture conflict)
     val edgeSafeMarginPx = with(density) { 36.dp.toPx() }
     val triggerThresholdPx = with(density) { 78.dp.toPx() }
     val maxDragPx = with(density) { 112.dp.toPx() }
@@ -88,38 +96,39 @@ fun TrackRow(
 
     val highlightBackground by animateColorAsState(
         targetValue = when {
-            isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-            isCurrentTrack -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
-            else -> Color.Transparent
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+            isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+            isCurrentTrack -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+            else -> glass.cardTop.copy(alpha = 0.36f)
         },
-        animationSpec = tween(durationMillis = 360),
+        animationSpec = tween(durationMillis = 320),
         label = "trackRowBg"
     )
 
     val highlightBorder by animateColorAsState(
-        targetValue = if (isHighlighted) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-        } else {
-            Color.Transparent
+        targetValue = when {
+            isSelected || isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+            isCurrentTrack -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else -> glass.cardBorder.copy(alpha = 0.45f)
         },
-        animationSpec = tween(durationMillis = 360),
+        animationSpec = tween(durationMillis = 320),
         label = "trackRowBorder"
     )
 
-    val rowShape = RoundedCornerShape(16.dp)
+    val rowShape = RoundedCornerShape(17.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .padding(horizontal = 12.dp, vertical = 3.5.dp)
             .clip(rowShape)
-            .pointerInput(track.id) {
+            .pointerInput(track.id, isSelectionMode) {
+                if (isSelectionMode) return@pointerInput
                 var gestureAllowed = false
                 var hapticFired = false
 
                 detectHorizontalDragGestures(
                     onDragStart = { startOffset ->
-                        // Ignore drags starting near either screen edge to prevent Android Back gesture conflict
                         gestureAllowed = startOffset.x > edgeSafeMarginPx &&
                             startOffset.x < (size.width - edgeSafeMarginPx)
                         hapticFired = false
@@ -159,7 +168,6 @@ fun TrackRow(
                 )
             }
     ) {
-        // Swipe Reveal Background (anchored to physical Left side since user swipes physically Right)
         val swipeFraction = (swipeOffsetX.value / triggerThresholdPx).coerceIn(0f, 1f)
         if (swipeOffsetX.value > 1f) {
             Box(
@@ -192,25 +200,29 @@ fun TrackRow(
             }
         }
 
-        // Foreground Track Card (uses graphicsLayer.translationX so physical rightward drag is never inverted in RTL)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer { translationX = swipeOffsetX.value }
                 .clip(rowShape)
                 .background(
-                    if (swipeOffsetX.value > 1f && highlightBackground == Color.Transparent) {
-                        MaterialTheme.colorScheme.background
-                    } else {
-                        highlightBackground
-                    }
+                    if (swipeOffsetX.value > 1f) MaterialTheme.colorScheme.surfaceContainer
+                    else highlightBackground
                 )
                 .border(
-                    width = if (isHighlighted) 1.5.dp else 0.dp,
+                    width = if (isHighlighted || isSelected) 1.3.dp else 0.7.dp,
                     color = highlightBorder,
                     shape = rowShape
                 )
-                .clickable(onClick = onClick)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = {
+                        if (onLongClick != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        }
+                    }
+                )
                 .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -220,6 +232,7 @@ fun TrackRow(
                     cornerRadius = 13.dp,
                     shadowElevation = 3.dp,
                     iconSize = 22.dp,
+                    decodeSizePx = 180,
                     modifier = Modifier.size(52.dp)
                 )
                 if (isCurrentTrack) {
@@ -285,100 +298,120 @@ fun TrackRow(
                 }
             }
 
-            if (track.isFavorite) {
+            if (isSelectionMode) {
                 Icon(
-                    imageVector = Icons.Rounded.Favorite,
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.tertiary,
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .size(16.dp)
+                        .padding(horizontal = 6.dp)
+                        .size(24.dp)
                 )
-            }
-
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.size(36.dp)
-                ) {
+            } else {
+                if (track.isFavorite) {
                     Icon(
-                        imageVector = Icons.Rounded.MoreVert,
+                        imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(16.dp)
                     )
                 }
 
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(strings.playNext) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.QueuePlayNext, contentDescription = null)
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onPlayNext()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(if (track.isFavorite) strings.removeFromFavorites else strings.addToFavorites)
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = null,
-                                tint = if (track.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onToggleFavorite()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.addToPlaylist) },
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(strings.editTrackInfo) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Edit, contentDescription = null)
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onEditMetadata()
-                        }
-                    )
-                    if (onRemoveFromPlaylist != null) {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(strings.playNext) },
+                            leadingIcon = { Icon(Icons.Rounded.QueuePlayNext, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNext()
+                            }
+                        )
                         DropdownMenuItem(
                             text = {
-                                Text(
-                                    text = strings.removeFromPlaylist,
-                                    color = MaterialTheme.colorScheme.error
-                                )
+                                Text(if (track.isFavorite) strings.removeFromFavorites else strings.addToFavorites)
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Delete,
+                                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
+                                    tint = if (track.isFavorite) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                                 )
                             },
                             onClick = {
                                 menuExpanded = false
-                                onRemoveFromPlaylist()
+                                onToggleFavorite()
                             }
                         )
+                        DropdownMenuItem(
+                            text = { Text(strings.addToPlaylist) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.editTrackInfo) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                            onClick = {
+                                menuExpanded = false
+                                onEditMetadata()
+                            }
+                        )
+                        if (onRemoveFromPlaylist != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(text = strings.removeFromPlaylist, color = MaterialTheme.colorScheme.error)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromPlaylist()
+                                }
+                            )
+                        }
+                        if (onDeleteFromDevice != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(text = strings.deleteFromDevice, color = MaterialTheme.colorScheme.error)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteForever,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteFromDevice()
+                                }
+                            )
+                        }
                     }
                 }
             }
