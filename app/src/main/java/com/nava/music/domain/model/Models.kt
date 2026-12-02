@@ -78,7 +78,7 @@ enum class AppLanguage(val key: String) {
 
     companion object {
         fun fromKey(key: String?): AppLanguage =
-            entries.firstOrNull { it.key == key } ?: FA
+            entries.firstOrNull { it.key == key } ?: EN
     }
 }
 
@@ -149,7 +149,7 @@ enum class RepeatModeState(val code: Int) {
 @Immutable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val language: AppLanguage = AppLanguage.FA,
+    val language: AppLanguage = AppLanguage.EN,
     val searchPlaybackEnabled: Boolean = true,
     val searchPlaybackMode: SearchPlaybackMode = SearchPlaybackMode.REPEAT_TRACK,
     val folderFilterMode: FolderFilterMode = FolderFilterMode.BLACKLIST,
