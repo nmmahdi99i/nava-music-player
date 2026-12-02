@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,6 @@ import com.nava.music.domain.model.LocateTrackRequest
 import com.nava.music.domain.model.PlaybackSource
 import com.nava.music.domain.model.PlaybackSourceType
 import com.nava.music.domain.model.PlaybackUiState
-import com.nava.music.domain.model.Track
 import com.nava.music.ui.components.TrackRow
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
@@ -112,7 +112,6 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // Handle Location Pin request targeting this exact detail view
     LaunchedEffect(locateRequest?.timestamp, tracks, destination) {
         val req = locateRequest ?: return@LaunchedEffect
         val matchesDestination = when (destination) {
@@ -126,7 +125,6 @@ fun PlaylistDetailScreen(
         }
         if (!matchesDestination) return@LaunchedEffect
 
-        // Wait briefly for initial DB emission if tracks is still empty
         if (tracks.isEmpty() && !hasCollectedAtLeastOnce) {
             delay(180L)
         }
@@ -166,9 +164,7 @@ fun PlaylistDetailScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
                 }
             },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background
-            )
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
         )
 
         if (tracks.isEmpty()) {
@@ -186,12 +182,12 @@ fun PlaylistDetailScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
                             onClick = { viewModel.playFromList(tracks, 0, source, false) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
@@ -205,7 +201,7 @@ fun PlaylistDetailScreen(
                                 val randomIdx = tracks.indices.random()
                                 viewModel.playFromList(tracks, randomIdx, source, true)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
@@ -236,7 +232,8 @@ fun PlaylistDetailScreen(
                         onToggleFavorite = { viewModel.toggleFavorite(track.id) },
                         onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
                         onEditMetadata = { viewModel.openMetadataEditor(track) },
-                        onRemoveFromPlaylist = removeCallback
+                        onRemoveFromPlaylist = removeCallback,
+                        onDeleteFromDevice = { viewModel.requestDeleteTracks(listOf(track)) }
                     )
                 }
             }
