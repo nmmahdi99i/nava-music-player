@@ -72,16 +72,18 @@ class MainViewModel(
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = AppSettings()
+        initialValue = settingsRepository.getInitialSettingsSync()
     )
 
     val tracks: StateFlow<List<Track>> = musicRepository.tracks
     val isRefreshing: StateFlow<Boolean> = musicRepository.isRefreshing
+    val hasCompletedInitialLoad: StateFlow<Boolean> = musicRepository.hasCompletedInitialLoad
     val favoriteTracks: StateFlow<List<Track>> = musicRepository.favoriteTracks
     val userPlaylists: StateFlow<List<UserPlaylist>> = musicRepository.userPlaylists
     val visibleFolders: StateFlow<List<AudioFolder>> = musicRepository.visibleFolders
     val allDeviceFolders: StateFlow<List<AudioFolder>> = musicRepository.allDeviceFolders
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
+    val playbackPositionMs: StateFlow<Long> = playbackController.playbackPositionMs
     val equalizerState: StateFlow<EqualizerUiState> = audioEffectsManager.state
 
     private val _activeTab = MutableStateFlow(BottomNavTab.TRACKS)
@@ -313,7 +315,7 @@ class MainViewModel(
         }
     }
 
-    // ==================== Locate Current Track (Location Pin) ====================
+    // ==================== Locate Current Track ====================
 
     fun locateCurrentTrack() {
         val state = playbackState.value
