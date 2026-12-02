@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Nava" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">#05070B</item>
+        <item name="android:windowSplashScreenBackground">#05070B</item>
+    </style>
+</resources>
