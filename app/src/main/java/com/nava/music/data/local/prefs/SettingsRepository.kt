@@ -41,10 +41,12 @@ class SettingsRepository(context: Context) {
         val FOLDER_FILTER_MODE = stringPreferencesKey("folder_filter_mode")
         val SELECTED_FOLDER_PATHS = stringSetPreferencesKey("selected_folder_paths")
         val MIN_DURATION_SECONDS = intPreferencesKey("min_duration_seconds")
+        val AUTO_PLAY_ON_BLUETOOTH = booleanPreferencesKey("auto_play_on_bluetooth")
 
         // Persisted playback session
         val LAST_TRACK_ID = longPreferencesKey("last_track_id")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
+        val LAST_QUEUE_INDEX = intPreferencesKey("last_queue_index")
         val LAST_SOURCE_TYPE = stringPreferencesKey("last_source_type")
         val LAST_SOURCE_ID = stringPreferencesKey("last_source_id")
         val LAST_SOURCE_TITLE = stringPreferencesKey("last_source_title")
@@ -68,7 +70,8 @@ class SettingsRepository(context: Context) {
             searchPlaybackMode = SearchPlaybackMode.fromKey(prefs[Keys.SEARCH_PLAYBACK_MODE]),
             folderFilterMode = FolderFilterMode.fromKey(prefs[Keys.FOLDER_FILTER_MODE]),
             selectedFolderPaths = prefs[Keys.SELECTED_FOLDER_PATHS] ?: emptySet(),
-            minDurationSeconds = prefs[Keys.MIN_DURATION_SECONDS] ?: 30
+            minDurationSeconds = prefs[Keys.MIN_DURATION_SECONDS] ?: 30,
+            autoPlayOnBluetooth = prefs[Keys.AUTO_PLAY_ON_BLUETOOTH] ?: false
         )
     }
 
@@ -76,6 +79,7 @@ class SettingsRepository(context: Context) {
         PersistedPlaybackState(
             lastTrackId = prefs[Keys.LAST_TRACK_ID] ?: -1L,
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
+            lastQueueIndex = prefs[Keys.LAST_QUEUE_INDEX] ?: 0,
             sourceType = PlaybackSourceType.fromKey(prefs[Keys.LAST_SOURCE_TYPE]),
             sourceId = prefs[Keys.LAST_SOURCE_ID] ?: "",
             sourceTitle = prefs[Keys.LAST_SOURCE_TITLE] ?: "",
@@ -129,16 +133,22 @@ class SettingsRepository(context: Context) {
         dataStore.edit { it[Keys.MIN_DURATION_SECONDS] = seconds.coerceAtLeast(0) }
     }
 
+    suspend fun setAutoPlayOnBluetooth(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_PLAY_ON_BLUETOOTH] = enabled }
+    }
+
     suspend fun savePlaybackSession(
         trackId: Long,
         positionMs: Long,
         source: PlaybackSource,
         shuffleEnabled: Boolean,
-        repeatMode: RepeatModeState
+        repeatMode: RepeatModeState,
+        queueIndex: Int = 0
     ) {
         dataStore.edit { prefs ->
             prefs[Keys.LAST_TRACK_ID] = trackId
             prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            prefs[Keys.LAST_QUEUE_INDEX] = queueIndex.coerceAtLeast(0)
             prefs[Keys.LAST_SOURCE_TYPE] = source.type.key
             prefs[Keys.LAST_SOURCE_ID] = source.sourceId
             prefs[Keys.LAST_SOURCE_TITLE] = source.sourceTitle
