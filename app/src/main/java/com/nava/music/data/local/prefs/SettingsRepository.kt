@@ -31,7 +31,11 @@ private val Context.navaDataStore: DataStore<Preferences> by preferencesDataStor
 
 class SettingsRepository(context: Context) {
 
-    private val dataStore: DataStore<Preferences> = context.applicationContext.navaDataStore
+    private val appContext = context.applicationContext
+    private val dataStore: DataStore<Preferences> = appContext.navaDataStore
+
+    // کش سبک و همگام برای فریم صفر تا برنامه مستقیم با تم و زبان درست باز شود
+    private val bootPrefs = appContext.getSharedPreferences("nava_boot_prefs", Context.MODE_PRIVATE)
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -54,6 +58,19 @@ class SettingsRepository(context: Context) {
         val LAST_REPEAT_MODE = intPreferencesKey("last_repeat_mode")
     }
 
+    fun getInitialSettingsSync(): AppSettings {
+        val theme = ThemeMode.fromKey(bootPrefs.getString("theme_mode", null))
+        val lang = AppLanguage.fromKey(bootPrefs.getString("language", null))
+        return AppSettings(themeMode = theme, language = lang)
+    }
+
+    private fun mirrorBootPrefs(theme: ThemeMode? = null, language: AppLanguage? = null) {
+        val editor = bootPrefs.edit()
+        if (theme != null) editor.putString("theme_mode", theme.key)
+        if (language != null) editor.putString("language", language.key)
+        editor.apply()
+    }
+
     private val safePreferences: Flow<Preferences> = dataStore.data.catch { exception ->
         if (exception is IOException) {
             emit(emptyPreferences())
@@ -63,9 +80,16 @@ class SettingsRepository(context: Context) {
     }
 
     val settingsFlow: Flow<AppSettings> = safePreferences.map { prefs ->
+        val theme = ThemeMode.fromKey(prefs[Keys.THEME_MODE])
+        val lang = AppLanguage.fromKey(prefs[Keys.LANGUAGE])
+        if (bootPrefs.getString("theme_mode", null) != theme.key ||
+            bootPrefs.getString("language", null) != lang.key
+        ) {
+            mirrorBootPrefs(theme, lang)
+        }
         AppSettings(
-            themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
-            language = AppLanguage.fromKey(prefs[Keys.LANGUAGE]),
+            themeMode = theme,
+            language = lang,
             searchPlaybackEnabled = prefs[Keys.SEARCH_PLAYBACK_ENABLED] ?: true,
             searchPlaybackMode = SearchPlaybackMode.fromKey(prefs[Keys.SEARCH_PLAYBACK_MODE]),
             folderFilterMode = FolderFilterMode.fromKey(prefs[Keys.FOLDER_FILTER_MODE]),
@@ -94,10 +118,12 @@ class SettingsRepository(context: Context) {
         persistedPlaybackStateFlow.first()
 
     suspend fun setThemeMode(mode: ThemeMode) {
+        mirrorBootPrefs(theme = mode)
         dataStore.edit { it[Keys.THEME_MODE] = mode.key }
     }
 
     suspend fun setLanguage(language: AppLanguage) {
+        mirrorBootPrefs(language = language)
         dataStore.edit { it[Keys.LANGUAGE] = language.key }
     }
 
@@ -164,9 +190,12 @@ class SettingsRepository(context: Context) {
     }
 
     suspend fun restoreFromBackup(backup: BackupSettings) {
+        val theme = ThemeMode.fromKey(backup.themeMode)
+        val lang = AppLanguage.fromKey(backup.language)
+        mirrorBootPrefs(theme, lang)
         dataStore.edit { prefs ->
-            prefs[Keys.THEME_MODE] = ThemeMode.fromKey(backup.themeMode).key
-            prefs[Keys.LANGUAGE] = AppLanguage.fromKey(backup.language).key
+            prefs[Keys.THEME_MODE] = theme.key
+            prefs[Keys.LANGUAGE] = lang.key
             prefs[Keys.SEARCH_PLAYBACK_ENABLED] = backup.searchPlaybackEnabled
             prefs[Keys.SEARCH_PLAYBACK_MODE] = SearchPlaybackMode.fromKey(backup.searchPlaybackMode).key
             prefs[Keys.FOLDER_FILTER_MODE] = FolderFilterMode.fromKey(backup.folderFilterMode).key
