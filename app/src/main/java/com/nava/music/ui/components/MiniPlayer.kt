@@ -1,8 +1,13 @@
 package com.nava.music.ui.components
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,14 +30,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nava.music.domain.model.PlaybackUiState
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
+import com.nava.music.ui.theme.navaGlassCard
+import kotlinx.coroutines.launch
 
 @Composable
 fun MiniPlayer(
@@ -45,39 +59,86 @@ fun MiniPlayer(
 ) {
     val track = playbackState.currentTrack ?: return
     val strings = LocalStrings.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
     val progress = if (playbackState.durationMs > 0L) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    Surface(
+    // ژست کشیدن رو به بالا (Swipe Up) برای باز کردن صفحه تمام‌صفحه پخش
+    val dragOffsetY = remember { Animatable(0f) }
+    val openThresholdPx = with(density) { 44.dp.toPx() }
+    val maxLiftPx = with(density) { 84.dp.toPx() }
+    val cardShape = RoundedCornerShape(22.dp)
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        tonalElevation = 6.dp,
-        shadowElevation = 10.dp,
-        border = BorderStroke(
-            width = 0.8.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-        )
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .graphicsLayer { translationY = dragOffsetY.value }
+            .shadow(
+                elevation = 14.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+            )
+            .navaGlassCard(shape = cardShape, borderWidth = 1.dp)
+            .pointerInput(track.id) {
+                detectVerticalDragGestures(
+                    onVerticalDrag = { change, dragAmount ->
+                        val next = (dragOffsetY.value + dragAmount).coerceIn(-maxLiftPx, 0f)
+                        if (next < 0f || dragOffsetY.value < 0f) {
+                            change.consume()
+                            scope.launch { dragOffsetY.snapTo(next) }
+                        }
+                    },
+                    onDragEnd = {
+                        val shouldOpen = dragOffsetY.value <= -openThresholdPx
+                        scope.launch {
+                            dragOffsetY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            )
+                        }
+                        if (shouldOpen) {
+                            onOpenNowPlaying()
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragOffsetY.animateTo(0f) }
+                    }
+                )
+            }
+            .clickable(onClick = onOpenNowPlaying)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenNowPlaying)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // دستگیره شیشه‌ای ظریف برای نشان دادن قابلیت کشیدن رو به بالا
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 5.dp)
+                    .width(34.dp)
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TrackArtworkImage(
                     track = track,
-                    cornerRadius = 12.dp,
-                    shadowElevation = 3.dp,
+                    cornerRadius = 13.dp,
+                    shadowElevation = 4.dp,
                     iconSize = 20.dp,
+                    decodeSizePx = 160,
                     modifier = Modifier.size(44.dp)
                 )
 
@@ -103,7 +164,6 @@ fun MiniPlayer(
                     )
                 }
 
-                // Subtle Location Pin icon to jump directly to this song in its source list
                 IconButton(
                     onClick = onLocateTrack,
                     modifier = Modifier.size(36.dp)
@@ -118,14 +178,14 @@ fun MiniPlayer(
 
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(36.dp)
                 ) {
                     IconButton(onClick = onTogglePlayPause) {
                         Icon(
                             imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -152,9 +212,9 @@ fun MiniPlayer(
                     .padding(horizontal = 14.dp)
                     .clip(RoundedCornerShape(2.dp)),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
         }
     }
 }
