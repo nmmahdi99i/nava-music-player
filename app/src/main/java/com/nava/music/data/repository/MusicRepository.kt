@@ -26,18 +26,44 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+
+@Serializable
+private data class CachedRawTrack(
+    val id: Long,
+    val contentUri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val albumId: Long,
+    val artworkUri: String,
+    val durationMs: Long,
+    val dateAddedSec: Long,
+    val bucketId: String,
+    val relativePath: String,
+    val folderName: String,
+    val sizeBytes: Long,
+    val mimeType: String
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MusicRepository(
@@ -51,21 +77,48 @@ class MusicRepository(
     companion object {
         private const val FOURTEEN_DAYS_SECONDS = 14L * 24L * 60L * 60L
         private const val ARTWORK_DIR_NAME = "custom_artworks"
+        private const val TRACK_CACHE_FILE_NAME = "nava_tracks_cache_v1.json"
         private const val MAX_ARTWORK_DIMENSION = 800
     }
 
-    private val manualRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val cacheJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
 
-    private val rawTracksFlow: StateFlow<List<RawMediaTrack>> = merge(
-        scanner.observeMediaStoreChanges(),
-        manualRefreshTrigger
-    )
-        .onStart { emit(Unit) }
-        .flatMapLatest {
-            kotlinx.coroutines.flow.flow {
-                emit(scanner.scanAudioFiles())
-            }
+    private val manualRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val rawTracksFlow: StateFlow<List<RawMediaTrack>> = channelFlow {
+        // ۱. لود فوری لیست قبلی از کش دیسک (باز شدن آنی بدون تأخیر)
+        val cached = loadTracksFromDiskCache()
+        if (cached.isNotEmpty()) {
+            send(cached)
         }
+
+        // ۲. اسکن بی‌صدا در پس‌زمینه و آپدیت کش فقط در صورت تغییر
+        var lastEmitted = cached
+        merge(
+            scanner.observeMediaStoreChanges(),
+            manualRefreshTrigger
+        )
+            .onStart { emit(Unit) }
+            .collectLatest {
+                _isRefreshing.value = true
+                try {
+                    val scanned = scanner.scanAudioFiles()
+                    if (scanned != lastEmitted || lastEmitted.isEmpty()) {
+                        send(scanned)
+                        lastEmitted = scanned
+                        saveTracksToDiskCache(scanned)
+                    }
+                } finally {
+                    _isRefreshing.value = false
+                }
+            }
+    }
         .flowOn(Dispatchers.IO)
         .stateIn(
             scope = applicationScope,
@@ -73,10 +126,6 @@ class MusicRepository(
             initialValue = emptyList()
         )
 
-    /**
-     * All folders on device containing audio files (regardless of folder blacklist/whitelist),
-     * specifically used by the Settings Folder Manager so users can toggle any folder on/off.
-     */
     val allDeviceFolders: StateFlow<List<AudioFolder>> = combine(
         rawTracksFlow,
         settingsRepository.settingsFlow
@@ -91,7 +140,8 @@ class MusicRepository(
                     relativePath = path,
                     displayName = sample.folderName,
                     trackCount = groupTracks.size,
-                    isSelectedInFilter = selected.any { it.equals(path, ignoreCase = true) }
+                    isSelectedInFilter = selected.any { it.equals(path, ignoreCase = true) },
+                    coverArtworkUri = sample.artworkUri
                 )
             }
             .sortedWith(compareByDescending<AudioFolder> { it.trackCount }.thenBy { it.displayName.lowercase() })
@@ -103,11 +153,6 @@ class MusicRepository(
             initialValue = emptyList()
         )
 
-    /**
-     * Reactive master track list:
-     * Merges MediaStore audio + Room Metadata Overrides + Favorites + Track Stats,
-     * and instantaneously applies Folder Blacklist/Whitelist (including subfolders) + Min Duration filter.
-     */
     val tracks: StateFlow<List<Track>> = combine(
         rawTracksFlow,
         musicDao.observeAllMetadataOverrides(),
@@ -175,21 +220,21 @@ class MusicRepository(
             initialValue = emptyList()
         )
 
-    /**
-     * Folders visible in the Folders tab (strictly respects active filters).
-     */
     val visibleFolders: StateFlow<List<AudioFolder>> = tracks
         .map { visibleTracks ->
             visibleTracks
                 .groupBy { it.relativePath }
                 .map { (path, groupTracks) ->
                     val sample = groupTracks.first()
+                    val artSample = groupTracks.firstOrNull { !it.customArtworkPath.isNullOrBlank() } ?: sample
                     AudioFolder(
                         bucketId = sample.bucketId,
                         relativePath = path,
                         displayName = sample.folderName,
                         trackCount = groupTracks.size,
-                        isSelectedInFilter = false
+                        isSelectedInFilter = false,
+                        coverArtworkUri = artSample.artworkUri,
+                        coverCustomArtworkPath = artSample.customArtworkPath
                     )
                 }
                 .sortedBy { it.displayName.lowercase() }
@@ -219,7 +264,6 @@ class MusicRepository(
         musicDao.observePlaylistsWithCounts(),
         tracks
     ) { rows, visibleTracks ->
-        // Compute accurate visible counts if needed while keeping instant updates
         val visibleIds = visibleTracks.mapTo(HashSet()) { it.id }
         val crossRefs = musicDao.getAllPlaylistCrossRefsSnapshot()
         val countByPlaylist = crossRefs
@@ -242,6 +286,42 @@ class MusicRepository(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    /**
+     * بازیابی سریع لیست آهنگ‌ها برای سرویس پس‌زمینه (هنگام زدن دکمه Play از روی نوتیفیکیشن یا بلوتوث)
+     */
+    suspend fun getTracksSnapshotForService(): List<Track> {
+        val current = tracks.value
+        if (current.isNotEmpty()) return current
+        val awaited = withTimeoutOrNull(2_500L) {
+            tracks.first { it.isNotEmpty() }
+        }
+        if (!awaited.isNullOrEmpty()) return awaited
+        val scanned = scanner.scanAudioFiles()
+        return scanned.map { raw ->
+            Track(
+                id = raw.id,
+                contentUri = raw.contentUri,
+                originalTitle = raw.title,
+                originalArtist = raw.artist,
+                originalAlbum = raw.album,
+                title = raw.title,
+                artist = raw.artist,
+                album = raw.album,
+                albumId = raw.albumId,
+                artworkUri = raw.artworkUri,
+                customArtworkPath = null,
+                hasCustomMetadata = false,
+                durationMs = raw.durationMs,
+                dateAddedSec = raw.dateAddedSec,
+                bucketId = raw.bucketId,
+                relativePath = raw.relativePath,
+                folderName = raw.folderName,
+                sizeBytes = raw.sizeBytes,
+                mimeType = raw.mimeType
+            )
+        }
+    }
 
     fun refreshLibrary() {
         manualRefreshTrigger.tryEmit(Unit)
@@ -274,8 +354,7 @@ class MusicRepository(
                 }
 
                 SmartPlaylistType.RECENTLY_ADDED -> {
-                    visibleTracks
-                        .sortedByDescending { it.dateAddedSec }
+                    visibleTracks.sortedByDescending { it.dateAddedSec }
                 }
 
                 SmartPlaylistType.RECENTLY_PLAYED -> {
@@ -290,9 +369,9 @@ class MusicRepository(
                     visibleTracks
                         .filter { it.dateAddedSec in 1L..cutoffSec }
                         .sortedWith(
-                            compareBy<Track> { it.playCount > 0 } // Never played first
-                                .thenBy { it.lastPlayedAt } // Oldest played next
-                                .thenBy { it.dateAddedSec } // Oldest added on device
+                            compareBy<Track> { it.playCount > 0 }
+                                .thenBy { it.lastPlayedAt }
+                                .thenBy { it.dateAddedSec }
                         )
                 }
             }
@@ -315,6 +394,67 @@ class MusicRepository(
         }
         .flowOn(Dispatchers.Default)
 
+    // ==================== Disk Cache ====================
+
+    private fun loadTracksFromDiskCache(): List<RawMediaTrack> {
+        return try {
+            val file = File(context.cacheDir, TRACK_CACHE_FILE_NAME)
+            if (!file.exists()) return emptyList()
+            val text = file.readText(Charsets.UTF_8)
+            if (text.isBlank()) return emptyList()
+            val decoded = cacheJson.decodeFromString<List<CachedRawTrack>>(text)
+            decoded.map { c ->
+                RawMediaTrack(
+                    id = c.id,
+                    contentUri = Uri.parse(c.contentUri),
+                    title = c.title,
+                    artist = c.artist,
+                    album = c.album,
+                    albumId = c.albumId,
+                    artworkUri = Uri.parse(c.artworkUri),
+                    durationMs = c.durationMs,
+                    dateAddedSec = c.dateAddedSec,
+                    bucketId = c.bucketId,
+                    relativePath = c.relativePath,
+                    folderName = c.folderName,
+                    sizeBytes = c.sizeBytes,
+                    mimeType = c.mimeType
+                )
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveTracksToDiskCache(tracks: List<RawMediaTrack>) {
+        try {
+            val dto = tracks.map { t ->
+                CachedRawTrack(
+                    id = t.id,
+                    contentUri = t.contentUri.toString(),
+                    title = t.title,
+                    artist = t.artist,
+                    album = t.album,
+                    albumId = t.albumId,
+                    artworkUri = t.artworkUri.toString(),
+                    durationMs = t.durationMs,
+                    dateAddedSec = t.dateAddedSec,
+                    bucketId = t.bucketId,
+                    relativePath = t.relativePath,
+                    folderName = t.folderName,
+                    sizeBytes = t.sizeBytes,
+                    mimeType = t.mimeType
+                )
+            }
+            val tmpFile = File(context.cacheDir, "$TRACK_CACHE_FILE_NAME.tmp")
+            val finalFile = File(context.cacheDir, TRACK_CACHE_FILE_NAME)
+            tmpFile.writeText(cacheJson.encodeToString(dto), Charsets.UTF_8)
+            if (finalFile.exists()) finalFile.delete()
+            tmpFile.renameTo(finalFile)
+        } catch (_: Throwable) {
+        }
+    }
+
     // ==================== Folder Filter Matching ====================
 
     private fun passesFolderFilter(trackRelativePath: String, settings: AppSettings): Boolean {
@@ -334,14 +474,9 @@ class MusicRepository(
         }
     }
 
-    /**
-     * Checks whether [trackPath] is inside [selectedFolderPath] or any of its subfolders.
-     * Both paths are normalized to end with '/' (except root "").
-     */
     private fun isSameOrSubfolder(trackPath: String, selectedFolderPath: String): Boolean {
         val normalizedSelected = MediaStoreScanner.normalizeFolderPath(selectedFolderPath)
         if (normalizedSelected.isEmpty()) {
-            // Root internal storage selected: matches root-level files specifically
             return trackPath.isEmpty()
         }
         return trackPath.equals(normalizedSelected, ignoreCase = true) ||
@@ -371,6 +506,12 @@ class MusicRepository(
         musicDao.addTrackToPlaylistEnd(playlistId, trackId)
     }
 
+    suspend fun addTracksToPlaylist(playlistId: Long, trackIds: List<Long>) = withContext(Dispatchers.IO) {
+        trackIds.distinct().forEach { id ->
+            musicDao.addTrackToPlaylistEnd(playlistId, id)
+        }
+    }
+
     suspend fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) = withContext(Dispatchers.IO) {
         musicDao.removeTrackFromPlaylist(playlistId, trackId)
     }
@@ -383,12 +524,45 @@ class MusicRepository(
         musicDao.recordQualifiedPlay(trackId)
     }
 
+    // ==================== Device File Deletion (Scoped Storage Safe) ====================
+
+    fun createMediaStoreDeleteIntentSender(trackIds: List<Long>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || trackIds.isEmpty()) return null
+        return try {
+            val uris = trackIds.map { id ->
+                ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+            }
+            MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun deleteTracksLegacy(trackIds: List<Long>): Int = withContext(Dispatchers.IO) {
+        var deletedCount = 0
+        for (id in trackIds) {
+            try {
+                val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                if (context.contentResolver.delete(uri, null, null) > 0) {
+                    deletedCount++
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        deletedCount
+    }
+
+    suspend fun cleanupAfterDeviceDelete(trackIds: List<Long>) = withContext(Dispatchers.IO) {
+        for (id in trackIds) {
+            val existingOverride = musicDao.getMetadataOverride(id)
+            deleteFileSafely(existingOverride?.customArtworkPath)
+            musicDao.purgeTrackData(id)
+        }
+        refreshLibrary()
+    }
+
     // ==================== Hybrid Metadata & Artwork Editor ====================
 
-    /**
-     * Saves edited metadata immediately to Room + saves picked artwork image compressed into
-     * app-private internal storage so edits work smoothly on all Android versions & audio formats.
-     */
     suspend fun saveMetadataOverride(
         trackId: Long,
         newTitle: String,
@@ -434,10 +608,6 @@ class MusicRepository(
         }
     }
 
-    /**
-     * On Android 11+ (API 30+), creates the standard Scoped Storage write permission request
-     * so users can optionally persist title/artist/album directly to MediaStore.
-     */
     fun createMediaStoreWriteIntentSender(trackId: Long): IntentSender? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return try {
@@ -451,10 +621,6 @@ class MusicRepository(
         }
     }
 
-    /**
-     * Attempts to write metadata columns to MediaStore after user approves write request.
-     * Never crashes if storage backend rejects write.
-     */
     suspend fun updateMediaStoreMetadata(
         trackId: Long,
         title: String,
@@ -483,7 +649,6 @@ class MusicRepository(
             if (!exists()) mkdirs()
         }
 
-        // First decode bounds to avoid OOM on large gallery photos
         val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(sourceUri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
@@ -541,7 +706,6 @@ class MusicRepository(
             val file = File(path)
             if (file.exists()) file.delete()
         } catch (_: Exception) {
-            // Ignore cleanup errors
         }
     }
 }
