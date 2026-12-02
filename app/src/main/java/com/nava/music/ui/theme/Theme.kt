@@ -51,30 +51,30 @@ private val DarkGlassTokens = GlassTokens(
     cardTop = Color(0xCC22283A),
     cardBottom = Color(0xB8151925),
     cardBorder = Color(0x28FFFFFF),
-    barBackground = Color(0xE6141824),
+    barBackground = Color(0xF0141824),
     barBorder = Color(0x24FFFFFF),
-    glowPrimary = Color(0x2EA78BFA),
-    glowSecondary = Color(0x2238BDF8)
+    glowPrimary = Color(0x26A78BFA),
+    glowSecondary = Color(0x1C38BDF8)
 )
 
 private val AmoledGlassTokens = GlassTokens(
-    cardTop = Color(0xCC161822),
-    cardBottom = Color(0xC40A0B10),
-    cardBorder = Color(0x24FFFFFF),
-    barBackground = Color(0xEC090A0F),
-    barBorder = Color(0x22FFFFFF),
-    glowPrimary = Color(0x20A78BFA),
-    glowSecondary = Color(0x1838BDF8)
+    cardTop = Color(0xFF12141C),
+    cardBottom = Color(0xFF0A0B10),
+    cardBorder = Color(0x26FFFFFF),
+    barBackground = Color(0xF508090D),
+    barBorder = Color(0x24FFFFFF),
+    glowPrimary = Color.Transparent,
+    glowSecondary = Color.Transparent
 )
 
 private val LightGlassTokens = GlassTokens(
-    cardTop = Color(0xE6FFFFFF),
-    cardBottom = Color(0xD6F1F4FB),
-    cardBorder = Color(0xB8FFFFFF),
-    barBackground = Color(0xEDFFFFFF),
+    cardTop = Color(0xECFFFFFF),
+    cardBottom = Color(0xDCF1F4FB),
+    cardBorder = Color(0xC0FFFFFF),
+    barBackground = Color(0xF5FFFFFF),
     barBorder = Color(0x226D28D9),
-    glowPrimary = Color(0x1E8B5CF6),
-    glowSecondary = Color(0x1A0EA5E9)
+    glowPrimary = Color(0x1A8B5CF6),
+    glowSecondary = Color(0x160EA5E9)
 )
 
 val LocalIsDarkTheme = compositionLocalOf { true }
@@ -190,11 +190,11 @@ private val NavaShapes = Shapes(
 @Composable
 fun Modifier.navaGlassCard(
     shape: Shape = RoundedCornerShape(20.dp),
-    borderWidth: Dp = 0.9.dp,
+    borderWidth: Dp = 0.85.dp,
     tint: Color? = null
 ): Modifier {
     val glass = LocalGlassTokens.current
-    val topColor = tint?.copy(alpha = 0.22f) ?: glass.cardTop
+    val topColor = tint?.copy(alpha = 0.20f) ?: glass.cardTop
     val bottomColor = tint?.copy(alpha = 0.10f) ?: glass.cardBottom
     return this
         .clip(shape)
@@ -205,12 +205,7 @@ fun Modifier.navaGlassCard(
         )
         .border(
             width = borderWidth,
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    glass.cardBorder,
-                    glass.cardBorder.copy(alpha = glass.cardBorder.alpha * 0.35f)
-                )
-            ),
+            color = glass.cardBorder,
             shape = shape
         )
 }
@@ -220,6 +215,18 @@ fun NavaAmbientBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val isAmoled = LocalIsAmoledTheme.current
+    if (isAmoled) {
+        // مشکی خالص واقعی بدون گرادینت اضافه برای حداکثر سرعت رندر و صرفه‌جویی باتری
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            content = content
+        )
+        return
+    }
+
     val glass = LocalGlassTokens.current
     val bg = MaterialTheme.colorScheme.background
     Box(
@@ -230,14 +237,14 @@ fun NavaAmbientBackground(
                 Brush.radialGradient(
                     colors = listOf(glass.glowPrimary, Color.Transparent),
                     center = Offset(180f, 120f),
-                    radius = 780f
+                    radius = 740f
                 )
             )
             .background(
                 Brush.radialGradient(
                     colors = listOf(glass.glowSecondary, Color.Transparent),
-                    center = Offset(920f, 1280f),
-                    radius = 860f
+                    center = Offset(900f, 1250f),
+                    radius = 820f
                 )
             ),
         content = content
