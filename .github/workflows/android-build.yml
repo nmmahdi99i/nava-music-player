@@ -1,11 +1,11 @@
-name: Build Nava Music Player APK
+name: Build Nava Release APK
 
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    name: Build Debug APK
+    name: Build Signed Release APK
     runs-on: ubuntu-latest
 
     steps:
@@ -18,18 +18,27 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Gradle (No wrapper jar required)
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
           validate-wrappers: false
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace --no-daemon
+      - name: Decode Keystore
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | tr -d '\n\r ' | base64 --decode > app/nava-release.jks
 
-      - name: Upload Debug APK Artifact
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: nava-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease --stacktrace --no-daemon
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NavaMusicPlayer-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: NavaMusicPlayer-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
