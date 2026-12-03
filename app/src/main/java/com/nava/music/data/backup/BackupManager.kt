@@ -3,6 +3,7 @@ package com.nava.music.data.backup
 import android.content.Context
 import android.net.Uri
 import com.nava.music.data.local.db.FavoriteEntity
+import com.nava.music.data.local.db.HiddenTrackEntity
 import com.nava.music.data.local.db.MetadataOverrideEntity
 import com.nava.music.data.local.db.MusicDao
 import com.nava.music.data.local.db.PlaylistEntity
@@ -44,6 +45,7 @@ class BackupManager(
                 val favorites = musicDao.getAllFavoritesSnapshot()
                 val stats = musicDao.getAllTrackStatsSnapshot()
                 val overrides = musicDao.getAllMetadataOverridesSnapshot()
+                val hiddenTracks = musicDao.getAllHiddenTracksSnapshot()
 
                 val tracksByPlaylist = crossRefs.groupBy { it.playlistId }
                 val backupPlaylists = playlists.map { playlist ->
@@ -89,7 +91,8 @@ class BackupManager(
                             customArtworkPath = it.customArtworkPath,
                             updatedAt = it.updatedAt
                         )
-                    }
+                    },
+                    hiddenTrackIds = hiddenTracks.map { it.trackId }
                 )
 
                 val serialized = json.encodeToString(payload)
@@ -178,6 +181,15 @@ class BackupManager(
                     )
                 }
                 musicDao.replaceAllMetadataOverrides(overrideEntities)
+
+                // 6. Restore hidden tracks
+                val hiddenEntities = payload.hiddenTrackIds.distinct().mapIndexed { index, trackId ->
+                    HiddenTrackEntity(
+                        trackId = trackId,
+                        hiddenAt = now - index
+                    )
+                }
+                musicDao.replaceAllHiddenTracks(hiddenEntities)
 
                 BackupOperationResult(
                     playlistCount = playlistEntities.size,
