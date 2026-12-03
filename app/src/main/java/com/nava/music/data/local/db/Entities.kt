@@ -78,6 +78,15 @@ data class MetadataOverrideEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "hidden_tracks")
+data class HiddenTrackEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "track_id")
+    val trackId: Long,
+    @ColumnInfo(name = "hidden_at")
+    val hiddenAt: Long = System.currentTimeMillis()
+)
+
 data class PlaylistWithCountRow(
     val id: Long,
     val name: String,
