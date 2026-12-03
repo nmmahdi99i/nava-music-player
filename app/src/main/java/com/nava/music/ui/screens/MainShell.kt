@@ -6,19 +6,17 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,14 +35,22 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.util.lerp as floatLerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nava.music.ui.components.AddToPlaylistDialog
 import com.nava.music.ui.components.BatchAddToPlaylistDialog
@@ -56,6 +62,7 @@ import com.nava.music.ui.theme.NavaAmbientBackground
 import com.nava.music.ui.viewmodel.BottomNavTab
 import com.nava.music.ui.viewmodel.DetailDestination
 import com.nava.music.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainShell(
@@ -63,11 +70,14 @@ fun MainShell(
 ) {
     val strings = LocalStrings.current
     val glass = LocalGlassTokens.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val hasCompletedInitialLoad by viewModel.hasCompletedInitialLoad.collectAsStateWithLifecycle()
     val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
     val userPlaylists by viewModel.userPlaylists.collectAsStateWithLifecycle()
     val visibleFolders by viewModel.visibleFolders.collectAsStateWithLifecycle()
@@ -128,15 +138,36 @@ fun MainShell(
         }
     }
 
+    val currentTrack = playbackState.currentTrack
+    val hasMiniPlayer = currentTrack != null && !isSettingsOpen
+
+    // Continuous 0f (MiniPlayer) <-> 1f (Full NowPlayingSheet) morph progress
+    val expandProgress = remember { Animatable(0f) }
+    var isDraggingPlayer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isNowPlayingOpen, hasMiniPlayer) {
+        if (!isDraggingPlayer) {
+            val target = if (isNowPlayingOpen && hasMiniPlayer) 1f else 0f
+            expandProgress.animateTo(
+                targetValue = target,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 380f
+                )
+            )
+        }
+    }
+
     BackHandler(
         enabled = isNowPlayingOpen ||
+            expandProgress.value > 0.05f ||
             isSettingsOpen ||
             detailDestination != null ||
             selectedTrackIds.isNotEmpty() ||
             isInlineSearchActive
     ) {
         when {
-            isNowPlayingOpen -> viewModel.collapseNowPlaying()
+            isNowPlayingOpen || expandProgress.value > 0.05f -> viewModel.collapseNowPlaying()
             isSettingsOpen -> viewModel.closeSettings()
             selectedTrackIds.isNotEmpty() -> viewModel.clearSelection()
             isInlineSearchActive -> viewModel.closeInlineSearch()
@@ -144,40 +175,47 @@ fun MainShell(
         }
     }
 
-    val hasMiniPlayer = playbackState.currentTrack != null && !isSettingsOpen
-    val listBottomPadding = PaddingValues(bottom = if (hasMiniPlayer) 104.dp else 20.dp)
+    var navBarHeightPx by remember { mutableIntStateOf(0) }
+    val navBarHeightDp = with(density) {
+        if (navBarHeightPx > 0) navBarHeightPx.toDp() else 80.dp
+    }
+    val listBottomPadding = PaddingValues(bottom = if (hasMiniPlayer) 96.dp else 20.dp)
 
     NavaAmbientBackground {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Scaffold(
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = if (hasMiniPlayer) 82.dp else 8.dp)
-                    )
-                },
-                bottomBar = {
-                    if (!isSettingsOpen) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            AnimatedVisibility(
-                                visible = hasMiniPlayer,
-                                enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
-                                exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
-                            ) {
-                                MiniPlayer(
-                                    playbackState = playbackState,
-                                    onOpenNowPlaying = { viewModel.openNowPlaying() },
-                                    onTogglePlayPause = { viewModel.togglePlayPause() },
-                                    onSkipNext = { viewModel.skipToNext() },
-                                    onLocateTrack = { viewModel.locateCurrentTrack() }
-                                )
-                            }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val fullHeightDp = maxHeight
+            val fullHeightPx = with(density) { fullHeightDp.toPx() }.coerceAtLeast(1f)
+            val p = expandProgress.value.coerceIn(0f, 1f)
 
-                            // نوار ناوبری شیشه‌ای ۳تبه (جستجو به بالای صفحه اصلی منتقل شد)
+            // Main app content with subtle depth scale when player expands
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val contentScale = floatLerp(1f, 0.94f, p)
+                        scaleX = contentScale
+                        scaleY = contentScale
+                    }
+            ) {
+                Scaffold(
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = if (hasMiniPlayer) 84.dp else 8.dp)
+                        )
+                    },
+                    bottomBar = {
+                        if (!isSettingsOpen) {
                             val navShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                            val navSlideRatio = (p / 0.42f).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onSizeChanged { navBarHeightPx = it.height }
+                                    .graphicsLayer {
+                                        translationY = navSlideRatio * size.height
+                                        alpha = (1f - navSlideRatio).coerceIn(0f, 1f)
+                                    }
                                     .clip(navShape)
                                     .background(glass.barBackground)
                                     .border(0.8.dp, glass.barBorder, navShape)
@@ -222,100 +260,103 @@ fun MainShell(
                                 }
                             }
                         }
-                    }
-                },
-                containerColor = Color.Transparent
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    when {
-                        isSettingsOpen -> {
-                            SettingsScreen(
-                                viewModel = viewModel,
-                                onBack = { viewModel.closeSettings() }
-                            )
-                        }
+                    },
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        when {
+                            isSettingsOpen -> {
+                                SettingsScreen(
+                                    viewModel = viewModel,
+                                    onBack = { viewModel.closeSettings() }
+                                )
+                            }
 
-                        detailDestination != null -> {
-                            val dest = detailDestination!!
-                            PlaylistDetailScreen(
-                                destination = dest,
-                                viewModel = viewModel,
-                                playbackState = playbackState,
-                                locateRequest = locateRequest,
-                                highlightedTrackId = highlightedTrackId,
-                                bottomContentPadding = listBottomPadding,
-                                onBack = { viewModel.closeDetail() }
-                            )
-                        }
+                            detailDestination != null -> {
+                                val dest = detailDestination!!
+                                PlaylistDetailScreen(
+                                    destination = dest,
+                                    viewModel = viewModel,
+                                    playbackState = playbackState,
+                                    locateRequest = locateRequest,
+                                    highlightedTrackId = highlightedTrackId,
+                                    bottomContentPadding = listBottomPadding,
+                                    onBack = { viewModel.closeDetail() }
+                                )
+                            }
 
-                        else -> {
-                            when (activeTab) {
-                                BottomNavTab.TRACKS -> {
-                                    TracksScreen(
-                                        tracks = tracks,
-                                        playbackState = playbackState,
-                                        settings = settings,
-                                        isRefreshing = isRefreshing,
-                                        isSearchActive = isInlineSearchActive,
-                                        searchQuery = searchQuery,
-                                        searchResults = searchResults,
-                                        selectedTrackIds = selectedTrackIds,
-                                        locateRequest = locateRequest,
-                                        highlightedTrackId = highlightedTrackId,
-                                        bottomContentPadding = listBottomPadding,
-                                        onOpenSearch = { viewModel.openInlineSearch() },
-                                        onCloseSearch = { viewModel.closeInlineSearch() },
-                                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
-                                        onPlayFromSearch = { viewModel.playFromSearch(it) },
-                                        onPlayTrack = { list, idx, src, shuffle ->
-                                            viewModel.playFromList(list, idx, src, shuffle)
-                                        },
-                                        onPlayNext = { viewModel.playNext(it) },
-                                        onToggleFavorite = { viewModel.toggleFavorite(it) },
-                                        onAddToPlaylist = { viewModel.openAddToPlaylist(it) },
-                                        onEditMetadata = { viewModel.openMetadataEditor(it) },
-                                        onDeleteTrack = { viewModel.requestDeleteTracks(listOf(it)) },
-                                        onToggleSelectTrack = { viewModel.toggleTrackSelection(it) },
-                                        onSelectAllTracks = { viewModel.selectAllTracks(it) },
-                                        onClearSelection = { viewModel.clearSelection() },
-                                        onBatchAddToPlaylist = { viewModel.openBatchAddToPlaylist() },
-                                        onBatchDeleteSelected = { viewModel.requestDeleteTracks(it) },
-                                        onRefresh = { viewModel.refreshLibrary() },
-                                        onOpenSettings = { viewModel.openSettings() },
-                                        onLocateFound = { viewModel.consumeLocateFound(it) },
-                                        onLocateNotFound = { viewModel.consumeLocateNotFound() }
-                                    )
-                                }
+                            else -> {
+                                when (activeTab) {
+                                    BottomNavTab.TRACKS -> {
+                                        TracksScreen(
+                                            tracks = tracks,
+                                            currentTrackId = currentTrack?.id,
+                                            isPlaying = playbackState.isPlaying,
+                                            settings = settings,
+                                            isRefreshing = isRefreshing,
+                                            hasCompletedInitialLoad = hasCompletedInitialLoad,
+                                            isSearchActive = isInlineSearchActive,
+                                            searchQuery = searchQuery,
+                                            searchResults = searchResults,
+                                            selectedTrackIds = selectedTrackIds,
+                                            locateRequest = locateRequest,
+                                            highlightedTrackId = highlightedTrackId,
+                                            bottomContentPadding = listBottomPadding,
+                                            onOpenSearch = { viewModel.openInlineSearch() },
+                                            onCloseSearch = { viewModel.closeInlineSearch() },
+                                            onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                                            onPlayFromSearch = { viewModel.playFromSearch(it) },
+                                            onPlayTrack = { list, idx, src, shuffle ->
+                                                viewModel.playFromList(list, idx, src, shuffle)
+                                            },
+                                            onPlayNext = { viewModel.playNext(it) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                            onAddToPlaylist = { viewModel.openAddToPlaylist(it) },
+                                            onEditMetadata = { viewModel.openMetadataEditor(it) },
+                                            onDeleteTrack = { viewModel.requestDeleteTracks(listOf(it)) },
+                                            onToggleSelectTrack = { viewModel.toggleTrackSelection(it) },
+                                            onSelectAllTracks = { viewModel.selectAllTracks(it) },
+                                            onClearSelection = { viewModel.clearSelection() },
+                                            onBatchAddToPlaylist = { viewModel.openBatchAddToPlaylist() },
+                                            onBatchDeleteSelected = { viewModel.requestDeleteTracks(it) },
+                                            onRefresh = { viewModel.refreshLibrary() },
+                                            onOpenSettings = { viewModel.openSettings() },
+                                            onLocateFound = { viewModel.consumeLocateFound(it) },
+                                            onLocateNotFound = { viewModel.consumeLocateNotFound() }
+                                        )
+                                    }
 
-                                BottomNavTab.PLAYLISTS -> {
-                                    PlaylistsScreen(
-                                        viewModel = viewModel,
-                                        favoritesCount = favoriteTracks.size,
-                                        userPlaylists = userPlaylists,
-                                        bottomContentPadding = listBottomPadding,
-                                        onOpenDetail = { viewModel.openDetail(it) },
-                                        onOpenSettings = { viewModel.openSettings() }
-                                    )
-                                }
+                                    BottomNavTab.PLAYLISTS -> {
+                                        PlaylistsScreen(
+                                            viewModel = viewModel,
+                                            favoritesCount = favoriteTracks.size,
+                                            userPlaylists = userPlaylists,
+                                            bottomContentPadding = listBottomPadding,
+                                            onOpenDetail = { viewModel.openDetail(it) },
+                                            onOpenSettings = { viewModel.openSettings() }
+                                        )
+                                    }
 
-                                BottomNavTab.FOLDERS -> {
-                                    FoldersScreen(
-                                        folders = visibleFolders,
-                                        bottomContentPadding = listBottomPadding,
-                                        onOpenFolder = { folder ->
-                                            viewModel.openDetail(
-                                                DetailDestination.FolderDetail(
-                                                    relativePath = folder.relativePath,
-                                                    displayName = folder.displayName
+                                    BottomNavTab.FOLDERS -> {
+                                        FoldersScreen(
+                                            folders = visibleFolders,
+                                            bottomContentPadding = listBottomPadding,
+                                            onOpenFolder = { folder ->
+                                                viewModel.openDetail(
+                                                    DetailDestination.FolderDetail(
+                                                        relativePath = folder.relativePath,
+                                                        displayName = folder.displayName
+                                                    )
                                                 )
-                                            )
-                                        },
-                                        onOpenSettings = { viewModel.openSettings() }
-                                    )
+                                            },
+                                            onOpenSettings = { viewModel.openSettings() }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -323,22 +364,127 @@ fun MainShell(
                 }
             }
 
-            AnimatedVisibility(
-                visible = isNowPlayingOpen && playbackState.currentTrack != null,
-                enter = slideInVertically(
-                    initialOffsetY = { it },
-                    animationSpec = tween(durationMillis = 320)
-                ) + fadeIn(tween(220)),
-                exit = slideOutVertically(
-                    targetOffsetY = { it },
-                    animationSpec = tween(durationMillis = 280)
-                ) + fadeOut(tween(200)),
-                modifier = Modifier.align(Alignment.BottomCenter)
-            ) {
-                NowPlayingSheet(
-                    viewModel = viewModel,
-                    onDismiss = { viewModel.collapseNowPlaying() }
+            // Smooth backdrop scrim behind the expanding player (never washes out the player itself)
+            if (p > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.62f * p))
                 )
+            }
+
+            // Unified Continuous Morphing Player Container (MiniPlayer <-> Full NowPlayingSheet)
+            if (hasMiniPlayer && currentTrack != null) {
+                val miniHeightDp = 74.dp
+                val containerHeight = lerp(miniHeightDp, fullHeightDp, p)
+                val horizontalPad = lerp(12.dp, 0.dp, p)
+                val bottomPad = lerp(navBarHeightDp + 6.dp, 0.dp, p)
+                val cornerRadius = lerp(22.dp, 0.dp, p)
+                val containerShape = RoundedCornerShape(cornerRadius)
+                val dragSpanPx = (fullHeightPx - with(density) { (miniHeightDp + navBarHeightDp).toPx() })
+                    .coerceAtLeast(220f)
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(
+                            start = horizontalPad,
+                            end = horizontalPad,
+                            bottom = bottomPad
+                        )
+                        .height(containerHeight)
+                        .clip(containerShape)
+                        .background(
+                            if (p > 0.02f) MaterialTheme.colorScheme.background else Color.Transparent
+                        )
+                        .pointerInput(dragSpanPx) {
+                            var startProgress = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    isDraggingPlayer = true
+                                    startProgress = expandProgress.value
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = -dragAmount / dragSpanPx
+                                    val next = (expandProgress.value + delta).coerceIn(0f, 1f)
+                                    scope.launch { expandProgress.snapTo(next) }
+                                },
+                                onDragEnd = {
+                                    val cur = expandProgress.value
+                                    val shouldExpand = if (startProgress < 0.5f) {
+                                        cur > 0.16f
+                                    } else {
+                                        cur > 0.82f
+                                    }
+                                    scope.launch {
+                                        if (shouldExpand) {
+                                            viewModel.openNowPlaying()
+                                            expandProgress.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f)
+                                            )
+                                        } else {
+                                            viewModel.collapseNowPlaying()
+                                            expandProgress.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f)
+                                            )
+                                        }
+                                        isDraggingPlayer = false
+                                    }
+                                },
+                                onDragCancel = {
+                                    val target = if (isNowPlayingOpen) 1f else 0f
+                                    scope.launch {
+                                        expandProgress.animateTo(
+                                            targetValue = target,
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 380f)
+                                        )
+                                        isDraggingPlayer = false
+                                    }
+                                }
+                            )
+                        }
+                ) {
+                    // Full NowPlayingSheet morphs in smoothly while remaining 100% solid opaque
+                    if (p > 0.02f) {
+                        val sheetAlpha = ((p - 0.08f) / 0.32f).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = sheetAlpha }
+                        ) {
+                            NowPlayingSheet(
+                                viewModel = viewModel,
+                                onDismiss = { viewModel.collapseNowPlaying() }
+                            )
+                        }
+                    }
+
+                    // MiniPlayer cross-fades cleanly at the collapsed end of the same card
+                    if (p < 0.42f) {
+                        val miniAlpha = (1f - (p / 0.30f)).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .graphicsLayer { alpha = miniAlpha }
+                        ) {
+                            MiniPlayer(
+                                track = currentTrack,
+                                isPlaying = playbackState.isPlaying,
+                                durationMs = playbackState.durationMs,
+                                positionMsFlow = viewModel.playbackPositionMs,
+                                onOpenNowPlaying = { viewModel.openNowPlaying() },
+                                onTogglePlayPause = { viewModel.togglePlayPause() },
+                                onSkipNext = { viewModel.skipToNext() },
+                                onLocateTrack = { viewModel.locateCurrentTrack() }
+                            )
+                        }
+                    }
+                }
             }
 
             addToPlaylistTrack?.let { track ->
