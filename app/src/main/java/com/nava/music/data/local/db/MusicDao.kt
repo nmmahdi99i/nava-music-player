@@ -198,6 +198,32 @@ interface MusicDao {
         insertAllMetadataOverrides(overrides)
     }
 
+    // ==================== Hidden Tracks ====================
+
+    @Query("SELECT track_id FROM hidden_tracks ORDER BY hidden_at DESC")
+    fun observeHiddenTrackIds(): Flow<List<Long>>
+
+    @Query("SELECT * FROM hidden_tracks ORDER BY hidden_at DESC")
+    suspend fun getAllHiddenTracksSnapshot(): List<HiddenTrackEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun hideTrack(entity: HiddenTrackEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHiddenTracks(entities: List<HiddenTrackEntity>)
+
+    @Query("DELETE FROM hidden_tracks WHERE track_id = :trackId")
+    suspend fun unhideTrack(trackId: Long)
+
+    @Query("DELETE FROM hidden_tracks")
+    suspend fun clearAllHiddenTracks()
+
+    @Transaction
+    suspend fun replaceAllHiddenTracks(entities: List<HiddenTrackEntity>) {
+        clearAllHiddenTracks()
+        insertHiddenTracks(entities)
+    }
+
     // ==================== Cleanup on Device Deletion ====================
 
     @Query("DELETE FROM playlist_tracks WHERE track_id = :trackId")
@@ -212,5 +238,6 @@ interface MusicDao {
         removeFavorite(trackId)
         deleteTrackStats(trackId)
         deleteMetadataOverride(trackId)
+        unhideTrack(trackId)
     }
 }
