@@ -48,12 +48,14 @@ import kotlinx.coroutines.launch
 enum class BottomNavTab {
     TRACKS,
     PLAYLISTS,
-    FOLDERS
+    FOLDERS,
+    QUIZ
 }
 
 @Immutable
 sealed interface DetailDestination {
     data object Favorites : DetailDestination
+    data object HiddenTracks : DetailDestination
     data class SmartPlaylist(val type: SmartPlaylistType) : DetailDestination
     data class UserPlaylistDetail(val playlistId: Long, val title: String) : DetailDestination
     data class FolderDetail(val relativePath: String, val displayName: String) : DetailDestination
@@ -79,6 +81,9 @@ class MainViewModel(
     val isRefreshing: StateFlow<Boolean> = musicRepository.isRefreshing
     val hasCompletedInitialLoad: StateFlow<Boolean> = musicRepository.hasCompletedInitialLoad
     val favoriteTracks: StateFlow<List<Track>> = musicRepository.favoriteTracks
+    val hiddenTracks: StateFlow<List<Track>> = musicRepository.hiddenTracks
+    val quizHighScore: StateFlow<Int> = settingsRepository.quizHighScore
+    val quizBestStreak: StateFlow<Int> = settingsRepository.quizBestStreak
     val userPlaylists: StateFlow<List<UserPlaylist>> = musicRepository.userPlaylists
     val visibleFolders: StateFlow<List<AudioFolder>> = musicRepository.visibleFolders
     val allDeviceFolders: StateFlow<List<AudioFolder>> = musicRepository.allDeviceFolders
@@ -240,6 +245,50 @@ class MainViewModel(
         musicRepository.refreshLibrary()
     }
 
+    fun ensurePlaybackConnected() {
+        playbackController.ensureConnected()
+    }
+
+    fun pauseMainPlaybackForQuiz() {
+        playbackController.pauseIfPlaying()
+    }
+
+    fun recordQuizResult(score: Int, bestStreak: Int): Boolean {
+        return settingsRepository.recordQuizResult(score, bestStreak)
+    }
+
+    // ==================== Hidden Tracks ====================
+
+    fun hideTrack(track: Track) {
+        viewModelScope.launch {
+            musicRepository.hideTrack(track.id)
+            if (playbackState.value.playbackSource.type != PlaybackSourceType.HIDDEN_TRACKS) {
+                playbackController.handleDeletedTracks(setOf(track.id))
+            }
+            emitMessage(currentStrings().trackHiddenMessage(track.title))
+        }
+    }
+
+    fun hideSelectedTracks() {
+        val ids = _selectedTrackIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            musicRepository.hideTracks(ids)
+            if (playbackState.value.playbackSource.type != PlaybackSourceType.HIDDEN_TRACKS) {
+                playbackController.handleDeletedTracks(ids.toSet())
+            }
+            clearSelection()
+            emitMessage(currentStrings().tracksHiddenMessage(ids.size))
+        }
+    }
+
+    fun unhideTrack(track: Track) {
+        viewModelScope.launch {
+            musicRepository.unhideTrack(track.id)
+            emitMessage(currentStrings().trackUnhiddenMessage(track.title))
+        }
+    }
+
     // ==================== Multi-Select ====================
 
     fun toggleTrackSelection(trackId: Long) {
@@ -372,6 +421,11 @@ class MainViewModel(
                 )
             }
 
+            PlaybackSourceType.HIDDEN_TRACKS -> {
+                _activeTab.value = BottomNavTab.PLAYLISTS
+                _detailDestination.value = DetailDestination.HiddenTracks
+            }
+
             PlaybackSourceType.SEARCH -> {
                 _detailDestination.value = null
                 _activeTab.value = BottomNavTab.TRACKS
@@ -414,6 +468,7 @@ class MainViewModel(
     fun observeTracksForDetail(destination: DetailDestination): Flow<List<Track>> {
         return when (destination) {
             DetailDestination.Favorites -> musicRepository.favoriteTracks
+            DetailDestination.HiddenTracks -> musicRepository.hiddenTracks
             is DetailDestination.SmartPlaylist -> musicRepository.observeSmartPlaylistTracks(destination.type)
             is DetailDestination.UserPlaylistDetail -> musicRepository.observePlaylistTracks(destination.playlistId)
             is DetailDestination.FolderDetail -> musicRepository.observeFolderTracks(destination.relativePath)
@@ -422,6 +477,12 @@ class MainViewModel(
 
     fun observeSmartPlaylistTracks(type: SmartPlaylistType): Flow<List<Track>> =
         musicRepository.observeSmartPlaylistTracks(type)
+
+    fun observePlaylistTracks(playlistId: Long): Flow<List<Track>> =
+        musicRepository.observePlaylistTracks(playlistId)
+
+    fun observeFolderTracks(relativePath: String): Flow<List<Track>> =
+        musicRepository.observeFolderTracks(relativePath)
 
     // ==================== Playback Controls ====================
 
