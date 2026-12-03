@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -115,11 +116,13 @@ fun TracksScreen(
     onToggleFavorite: (Long) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditMetadata: (Track) -> Unit,
+    onHideTrack: (Track) -> Unit,
     onDeleteTrack: (Track) -> Unit,
     onToggleSelectTrack: (Long) -> Unit,
     onSelectAllTracks: (List<Long>) -> Unit,
     onClearSelection: () -> Unit,
     onBatchAddToPlaylist: () -> Unit,
+    onBatchHideSelected: () -> Unit,
     onBatchDeleteSelected: (List<Track>) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -235,6 +238,12 @@ fun TracksScreen(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
                                 contentDescription = strings.addToPlaylist
+                            )
+                        }
+                        IconButton(onClick = onBatchHideSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = strings.hideTrack
                             )
                         }
                         IconButton(
@@ -539,6 +548,7 @@ fun TracksScreen(
                                 onToggleFavorite = { onToggleFavorite(track.id) },
                                 onAddToPlaylist = { onAddToPlaylist(track) },
                                 onEditMetadata = { onEditMetadata(track) },
+                                onHideTrack = { onHideTrack(track) },
                                 onDeleteFromDevice = { onDeleteTrack(track) }
                             )
                         }
