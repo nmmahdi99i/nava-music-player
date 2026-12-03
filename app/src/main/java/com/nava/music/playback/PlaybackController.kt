@@ -88,6 +88,7 @@ class PlaybackController(
     val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
 
     private var controller: MediaController? = null
+    private var isConnecting: Boolean = false
     private var currentSettings: AppSettings = AppSettings()
     private var userRepeatMode: RepeatModeState = RepeatModeState.OFF
     private var hasRestoredSession: Boolean = false
@@ -227,7 +228,26 @@ class PlaybackController(
         observeLibraryMetadataSync()
     }
 
+    fun ensureConnected() {
+        val existing = controller
+        if (existing != null && existing.isConnected) {
+            val isNowPlaying = existing.isPlaying
+            val currentPos = existing.currentPosition.coerceAtLeast(0L)
+            _playbackPositionMs.value = currentPos
+            if (isNowPlaying != _uiState.value.isPlaying) {
+                _uiState.update { it.copy(isPlaying = isNowPlaying) }
+            }
+            if (isNowPlaying) startPositionTicker()
+            return
+        }
+        controller = null
+        hasRestoredSession = false
+        connectToService()
+    }
+
     private fun connectToService() {
+        if (isConnecting) return
+        isConnecting = true
         scope.launch(Dispatchers.Main) {
             try {
                 val sessionToken = SessionToken(
@@ -235,6 +255,13 @@ class PlaybackController(
                     ComponentName(context, NavaPlaybackService::class.java)
                 )
                 val mediaController = MediaController.Builder(context, sessionToken)
+                    .setListener(object : MediaController.Listener {
+                        override fun onDisconnected(controller: MediaController) {
+                            this@PlaybackController.controller = null
+                            hasRestoredSession = false
+                            _uiState.update { it.copy(isPlaying = false) }
+                        }
+                    })
                     .buildAsync()
                     .await()
 
@@ -246,10 +273,13 @@ class PlaybackController(
                 startPositionTicker()
             } catch (_: Exception) {
                 delay(1_000L)
+                isConnecting = false
                 if (controller == null) {
                     connectToService()
                 }
+                return@launch
             }
+            isConnecting = false
         }
     }
 
@@ -468,6 +498,7 @@ class PlaybackController(
             PlaybackSourceType.FOLDER -> {
                 musicRepository.observeFolderTracks(source.sourceId).first()
             }
+            PlaybackSourceType.HIDDEN_TRACKS -> musicRepository.getHiddenTracksSnapshot()
             PlaybackSourceType.SEARCH -> fallbackAllTracks
         }.ifEmpty { fallbackAllTracks }
     }
@@ -482,6 +513,10 @@ class PlaybackController(
         val safeStart = startIndex.coerceIn(0, tracks.lastIndex)
 
         scope.launch(Dispatchers.Main) {
+            if (controller == null || controller?.isConnected != true) {
+                ensureConnected()
+                delay(250L)
+            }
             val player = controller ?: return@launch
             val enableShuffle = forceShuffle ?: _uiState.value.shuffleEnabled
             val (queue, activeIndex) = shuffleEngine.buildQueue(
@@ -552,6 +587,10 @@ class PlaybackController(
         }
 
         scope.launch(Dispatchers.Main) {
+            if (controller == null || controller?.isConnected != true) {
+                ensureConnected()
+                delay(250L)
+            }
             val player = controller ?: return@launch
             val (queue, activeIndex) = shuffleEngine.buildQueue(
                 sourceTracks = listOf(selectedTrack),
@@ -712,8 +751,21 @@ class PlaybackController(
         }
     }
 
+    fun pauseIfPlaying() {
+        scope.launch(Dispatchers.Main) {
+            val player = controller ?: return@launch
+            if (player.isPlaying) {
+                player.pause()
+            }
+        }
+    }
+
     fun togglePlayPause() {
         scope.launch(Dispatchers.Main) {
+            if (controller == null || controller?.isConnected != true) {
+                ensureConnected()
+                delay(250L)
+            }
             val player = controller ?: return@launch
             if (player.isPlaying) {
                 player.pause()
