@@ -1218,5 +1218,6 @@ private fun resolvePlaybackSourceTitle(
         PlaybackSourceType.SMART_PLAYLIST -> strings.smartPlaylists
         PlaybackSourceType.FOLDER -> strings.tabFolders
         PlaybackSourceType.SEARCH -> strings.tabSearch
+        PlaybackSourceType.HIDDEN_TRACKS -> strings.hiddenMusics
     }
 }
