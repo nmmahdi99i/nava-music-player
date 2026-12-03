@@ -56,6 +56,7 @@ import com.nava.music.ui.components.AddToPlaylistDialog
 import com.nava.music.ui.components.BatchAddToPlaylistDialog
 import com.nava.music.ui.components.ConfirmDeleteTracksDialog
 import com.nava.music.ui.components.MiniPlayer
+import com.nava.music.ui.components.NavaQuizIcon
 import com.nava.music.ui.theme.LocalGlassTokens
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.NavaAmbientBackground
@@ -79,6 +80,7 @@ fun MainShell(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val hasCompletedInitialLoad by viewModel.hasCompletedInitialLoad.collectAsStateWithLifecycle()
     val favoriteTracks by viewModel.favoriteTracks.collectAsStateWithLifecycle()
+    val hiddenTracks by viewModel.hiddenTracks.collectAsStateWithLifecycle()
     val userPlaylists by viewModel.userPlaylists.collectAsStateWithLifecycle()
     val visibleFolders by viewModel.visibleFolders.collectAsStateWithLifecycle()
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -101,6 +103,7 @@ fun MainShell(
     val highlightedTrackId by viewModel.highlightedTrackId.collectAsStateWithLifecycle()
 
     var showLegacyDeleteDialog by remember { mutableStateOf(false) }
+    var isQuizGameActive by remember { mutableStateOf(false) }
 
     val mediaStoreDeleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -139,7 +142,7 @@ fun MainShell(
     }
 
     val currentTrack = playbackState.currentTrack
-    val hasMiniPlayer = currentTrack != null && !isSettingsOpen
+    val hasMiniPlayer = currentTrack != null && !isSettingsOpen && !(activeTab == BottomNavTab.QUIZ && isQuizGameActive)
 
     // Continuous 0f (MiniPlayer) <-> 1f (Full NowPlayingSheet) morph progress
     val expandProgress = remember { Animatable(0f) }
@@ -257,6 +260,13 @@ fun MainShell(
                                         label = { Text(strings.tabFolders, maxLines = 1) },
                                         colors = itemColors
                                     )
+                                    NavigationBarItem(
+                                        selected = activeTab == BottomNavTab.QUIZ,
+                                        onClick = { viewModel.selectTab(BottomNavTab.QUIZ) },
+                                        icon = { Icon(NavaQuizIcon, contentDescription = strings.tabQuiz) },
+                                        label = { Text(strings.tabQuiz, maxLines = 1) },
+                                        colors = itemColors
+                                    )
                                 }
                             }
                         }
@@ -318,11 +328,13 @@ fun MainShell(
                                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                                             onAddToPlaylist = { viewModel.openAddToPlaylist(it) },
                                             onEditMetadata = { viewModel.openMetadataEditor(it) },
+                                            onHideTrack = { viewModel.hideTrack(it) },
                                             onDeleteTrack = { viewModel.requestDeleteTracks(listOf(it)) },
                                             onToggleSelectTrack = { viewModel.toggleTrackSelection(it) },
                                             onSelectAllTracks = { viewModel.selectAllTracks(it) },
                                             onClearSelection = { viewModel.clearSelection() },
                                             onBatchAddToPlaylist = { viewModel.openBatchAddToPlaylist() },
+                                            onBatchHideSelected = { viewModel.hideSelectedTracks() },
                                             onBatchDeleteSelected = { viewModel.requestDeleteTracks(it) },
                                             onRefresh = { viewModel.refreshLibrary() },
                                             onOpenSettings = { viewModel.openSettings() },
@@ -335,6 +347,7 @@ fun MainShell(
                                         PlaylistsScreen(
                                             viewModel = viewModel,
                                             favoritesCount = favoriteTracks.size,
+                                            hiddenCount = hiddenTracks.size,
                                             userPlaylists = userPlaylists,
                                             bottomContentPadding = listBottomPadding,
                                             onOpenDetail = { viewModel.openDetail(it) },
@@ -354,6 +367,19 @@ fun MainShell(
                                                     )
                                                 )
                                             },
+                                            onOpenSettings = { viewModel.openSettings() }
+                                        )
+                                    }
+
+                                    BottomNavTab.QUIZ -> {
+                                        MusicQuizScreen(
+                                            viewModel = viewModel,
+                                            allTracks = tracks,
+                                            favoriteTracks = favoriteTracks,
+                                            userPlaylists = userPlaylists,
+                                            folders = visibleFolders,
+                                            bottomContentPadding = listBottomPadding,
+                                            onQuizActiveChanged = { active -> isQuizGameActive = active },
                                             onOpenSettings = { viewModel.openSettings() }
                                         )
                                     }
