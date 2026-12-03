@@ -22,6 +22,9 @@ import com.nava.music.domain.model.RepeatModeState
 import com.nava.music.domain.model.SearchPlaybackMode
 import com.nava.music.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -36,6 +39,29 @@ class SettingsRepository(context: Context) {
 
     // کش سبک و همگام برای فریم صفر تا برنامه مستقیم با تم و زبان درست باز شود
     private val bootPrefs = appContext.getSharedPreferences("nava_boot_prefs", Context.MODE_PRIVATE)
+
+    private val _quizHighScore = MutableStateFlow(bootPrefs.getInt("quiz_high_score", 0))
+    val quizHighScore: StateFlow<Int> = _quizHighScore.asStateFlow()
+
+    private val _quizBestStreak = MutableStateFlow(bootPrefs.getInt("quiz_best_streak", 0))
+    val quizBestStreak: StateFlow<Int> = _quizBestStreak.asStateFlow()
+
+    fun recordQuizResult(score: Int, bestStreak: Int): Boolean {
+        val currentHigh = _quizHighScore.value
+        val currentStreak = _quizBestStreak.value
+        val isNewRecord = score > currentHigh && score > 0
+        val newHigh = maxOf(currentHigh, score)
+        val newStreak = maxOf(currentStreak, bestStreak)
+        if (newHigh != currentHigh || newStreak != currentStreak) {
+            bootPrefs.edit()
+                .putInt("quiz_high_score", newHigh)
+                .putInt("quiz_best_streak", newStreak)
+                .apply()
+            _quizHighScore.value = newHigh
+            _quizBestStreak.value = newStreak
+        }
+        return isNewRecord
+    }
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
