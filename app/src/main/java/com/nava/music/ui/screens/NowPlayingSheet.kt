@@ -1,12 +1,10 @@
 package com.nava.music.ui.screens
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +42,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +55,8 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,8 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -76,7 +75,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -86,8 +84,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -111,18 +110,17 @@ import com.nava.music.ui.theme.bidiSafeText
 import com.nava.music.ui.theme.formatDuration
 import com.nava.music.ui.theme.rememberDynamicArtworkPalette
 import com.nava.music.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @Composable
 fun NowPlayingSheet(
     viewModel: MainViewModel,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
 
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
@@ -134,9 +132,6 @@ fun NowPlayingSheet(
     val safeCurrentIndex = playbackState.currentIndex.coerceIn(0, queue.lastIndex)
 
     val palette = rememberDynamicArtworkPalette(track = currentTrack)
-
-    val dragOffsetY = remember { Animatable(0f) }
-    val dismissThresholdPx = with(density) { 140.dp.toPx() }
 
     val pagerState = rememberPagerState(
         initialPage = safeCurrentIndex,
@@ -174,21 +169,12 @@ fun NowPlayingSheet(
             }
     }
 
-    val durationMs = playbackState.durationMs.coerceAtLeast(1L)
-    var isUserSeeking by remember { mutableStateOf(false) }
-    var seekSliderPosition by remember { mutableFloatStateOf(playbackState.positionMs.toFloat()) }
-
-    LaunchedEffect(playbackState.positionMs, isUserSeeking) {
-        if (!isUserSeeking) {
-            seekSliderPosition = playbackState.positionMs.coerceIn(0L, durationMs).toFloat()
-        }
-    }
-
     var showQueueSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showLyricsSheet by remember { mutableStateOf(false) }
+    var headerMenuExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(showLyricsSheet, currentTrack.id) {
         if (showLyricsSheet) {
@@ -212,43 +198,9 @@ fun NowPlayingSheet(
     val hasCustomSpeed = abs(playbackState.playbackSpeed - 1.0f) > 0.01f
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationY = dragOffsetY.value
-                val dragRatio = (dragOffsetY.value / (dismissThresholdPx * 3f)).coerceIn(0f, 0.25f)
-                alpha = 1f - dragRatio
-            }
             .background(backgroundBrush)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, dragAmount ->
-                        val nextOffset = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                        if (nextOffset > 0f || dragOffsetY.value > 0f) {
-                            change.consume()
-                            scope.launch { dragOffsetY.snapTo(nextOffset) }
-                        }
-                    },
-                    onDragEnd = {
-                        if (dragOffsetY.value >= dismissThresholdPx) {
-                            onDismiss()
-                        } else {
-                            scope.launch {
-                                dragOffsetY.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
-                                    )
-                                )
-                            }
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch { dragOffsetY.animateTo(0f) }
-                    }
-                )
-            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -268,6 +220,7 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Top Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -284,7 +237,7 @@ fun NowPlayingSheet(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -307,13 +260,53 @@ fun NowPlayingSheet(
                         imageVector = Icons.Rounded.MyLocation,
                         contentDescription = strings.locateInList,
                         tint = palette.accent,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
+                }
+
+                Box {
+                    IconButton(onClick = { headerMenuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = null,
+                            tint = palette.contentPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (headerMenuExpanded) {
+                        DropdownMenu(
+                            expanded = true,
+                            onDismissRequest = { headerMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(strings.addToPlaylist) },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null)
+                                },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    viewModel.openAddToPlaylist(currentTrack)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.editTrackInfo) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null)
+                                },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    viewModel.openMetadataEditor(currentTrack)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
-            // وضعیت‌های فعال (ایزوله سرچ / تایمر خواب / سرعت پخش)
-            if (playbackState.playbackContext == PlaybackContext.SEARCH_ISOLATED || hasActiveSleepTimer || hasCustomSpeed) {
+            if (playbackState.playbackContext == PlaybackContext.SEARCH_ISOLATED ||
+                hasActiveSleepTimer ||
+                hasCustomSpeed
+            ) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -359,6 +352,7 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.weight(0.45f))
 
+            // Clean Swipeable Artwork Pager (no floating border artifact)
             HorizontalPager(
                 state = pagerState,
                 contentPadding = PaddingValues(horizontal = 14.dp),
@@ -380,14 +374,13 @@ fun NowPlayingSheet(
                             scaleX = scale
                             scaleY = scale
                             alpha = lerp(0.68f, 1f, 1f - pageOffset)
-                        }
-                        .border(1.2.dp, palette.glassBorder, RoundedCornerShape(28.dp)),
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     TrackArtworkImage(
                         track = pageTrack,
-                        cornerRadius = 28.dp,
-                        shadowElevation = 22.dp,
+                        cornerRadius = 26.dp,
+                        shadowElevation = 18.dp,
                         iconSize = 72.dp,
                         decodeSizePx = 720,
                         modifier = Modifier.fillMaxSize()
@@ -397,6 +390,7 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.weight(0.55f))
 
+            // Track Title, Artist & Favorite
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -444,48 +438,20 @@ fun NowPlayingSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
+            // Isolated Seekbar & Transport Controls (Always LTR)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Slider(
-                        value = seekSliderPosition.coerceIn(0f, durationMs.toFloat()),
-                        onValueChange = { newValue ->
-                            isUserSeeking = true
-                            seekSliderPosition = newValue
-                        },
-                        onValueChangeFinished = {
-                            viewModel.seekTo(seekSliderPosition.toLong())
-                            isUserSeeking = false
-                        },
-                        valueRange = 0f..durationMs.toFloat(),
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accent,
-                            activeTrackColor = palette.accent,
-                            inactiveTrackColor = palette.contentSecondary.copy(alpha = 0.28f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                    NowPlayingSeekSection(
+                        durationMs = playbackState.durationMs,
+                        positionMsFlow = viewModel.playbackPositionMs,
+                        accentColor = palette.accent,
+                        secondaryColor = palette.contentSecondary,
+                        onSeekTo = { viewModel.seekTo(it) }
                     )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = formatDuration(seekSliderPosition.toLong()),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.contentSecondary
-                        )
-                        Text(
-                            text = formatDuration(playbackState.durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.contentSecondary
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -580,9 +546,9 @@ fun NowPlayingSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // داک ابزارهای شیشه‌ای (متن آهنگ، اکولایزر، تایمر خواب، سرعت پخش، پلی‌لیست، ویرایش، صف)
+            // Clean 5-Icon Glass Dock (Lyrics, Equalizer, Sleep Timer, Speed, Queue)
             val dockShape = RoundedCornerShape(22.dp)
             Row(
                 modifier = Modifier
@@ -590,7 +556,7 @@ fun NowPlayingSheet(
                     .clip(dockShape)
                     .background(palette.glassSurface)
                     .border(0.9.dp, palette.glassBorder, dockShape)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -599,7 +565,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.Rounded.Lyrics,
                         contentDescription = strings.lyrics,
                         tint = palette.contentSecondary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -608,7 +574,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.Rounded.Equalizer,
                         contentDescription = strings.equalizer,
                         tint = if (eqState.isEnabled) palette.accent else palette.contentSecondary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
 
@@ -617,7 +583,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.Rounded.Bedtime,
                         contentDescription = strings.sleepTimer,
                         tint = if (hasActiveSleepTimer) palette.accent else palette.contentSecondary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
@@ -626,25 +592,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.Rounded.Speed,
                         contentDescription = strings.playbackSpeed,
                         tint = if (hasCustomSpeed) palette.accent else palette.contentSecondary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-
-                IconButton(onClick = { viewModel.openAddToPlaylist(currentTrack) }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = strings.addToPlaylist,
-                        tint = palette.contentSecondary,
                         modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                IconButton(onClick = { viewModel.openMetadataEditor(currentTrack) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = strings.editTrackInfo,
-                        tint = palette.contentSecondary,
-                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -653,7 +601,7 @@ fun NowPlayingSheet(
                         imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                         contentDescription = strings.upNextQueue,
                         tint = palette.contentSecondary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
             }
@@ -728,10 +676,120 @@ fun NowPlayingSheet(
     }
 }
 
+/**
+ * Isolated sleek seekbar & timer section so 250ms position ticks never recompose the whole NowPlayingSheet.
+ */
+@Composable
+private fun NowPlayingSeekSection(
+    durationMs: Long,
+    positionMsFlow: StateFlow<Long>,
+    accentColor: Color,
+    secondaryColor: Color,
+    onSeekTo: (Long) -> Unit
+) {
+    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val safeDuration = durationMs.coerceAtLeast(1L)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var barWidthPx by remember { mutableFloatStateOf(1f) }
+
+    val displayFraction = if (isDragging) {
+        dragFraction
+    } else {
+        (livePositionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
+    val displayPositionMs = (displayFraction * safeDuration).toLong()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(safeDuration) {
+                    detectTapGestures { offset ->
+                        val frac = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                        onSeekTo((frac * safeDuration).toLong())
+                    }
+                }
+                .pointerInput(safeDuration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            dragFraction = (offset.x / barWidthPx).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragFraction = (change.position.x / barWidthPx).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            onSeekTo((dragFraction * safeDuration).toLong())
+                            isDragging = false
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                        }
+                    )
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Inactive track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isDragging) 5.dp else 4.dp)
+                    .clip(CircleShape)
+                    .background(secondaryColor.copy(alpha = 0.26f))
+            )
+
+            // Active progress track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(displayFraction.coerceAtLeast(0.001f))
+                    .height(if (isDragging) 5.dp else 4.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+
+            // Sleek thumb dot
+            val thumbSize = if (isDragging) 14.dp else 10.dp
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val maxTravel = (barWidthPx - size.width).coerceAtLeast(0f)
+                        translationX = displayFraction * maxTravel
+                    }
+                    .size(thumbSize)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDuration(displayPositionMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = secondaryColor
+            )
+            Text(
+                text = formatDuration(durationMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = secondaryColor
+            )
+        }
+    }
+}
+
 @Composable
 private fun StatusGlassPill(
     text: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     accent: Color,
     bg: Color,
     border: Color,
@@ -1090,9 +1148,9 @@ private fun UpNextQueueSheet(
                             TrackArtworkImage(
                                 track = track,
                                 cornerRadius = 10.dp,
-                                shadowElevation = 2.dp,
+                                shadowElevation = 0.dp,
                                 iconSize = 18.dp,
-                                decodeSizePx = 140,
+                                decodeSizePx = 120,
                                 modifier = Modifier.size(44.dp)
                             )
                             if (isCurrent) {
