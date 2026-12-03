@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
+                        mainViewModel.ensurePlaybackConnected()
                         val grantedNow = hasRequiredAudioPermission(this@MainActivity)
                         if (grantedNow && !hasPermission) {
                             hasPermission = true
