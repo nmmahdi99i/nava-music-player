@@ -74,6 +74,7 @@ fun PlaylistDetailScreen(
 
     val title = when (destination) {
         DetailDestination.Favorites -> strings.favorites
+        DetailDestination.HiddenTracks -> strings.hiddenMusics
         is DetailDestination.SmartPlaylist -> strings.smartPlaylistTitle(destination.type)
         is DetailDestination.UserPlaylistDetail -> bidiSafeText(destination.title)
         is DetailDestination.FolderDetail -> bidiSafeText(destination.displayName)
@@ -93,6 +94,11 @@ fun PlaylistDetailScreen(
                 type = PlaybackSourceType.FAVORITES,
                 sourceId = "favorites",
                 sourceTitle = strings.favorites
+            )
+            DetailDestination.HiddenTracks -> PlaybackSource(
+                type = PlaybackSourceType.HIDDEN_TRACKS,
+                sourceId = "hidden",
+                sourceTitle = strings.hiddenMusics
             )
             is DetailDestination.SmartPlaylist -> PlaybackSource(
                 type = PlaybackSourceType.SMART_PLAYLIST,
@@ -116,6 +122,7 @@ fun PlaylistDetailScreen(
         val req = locateRequest ?: return@LaunchedEffect
         val matchesDestination = when (destination) {
             DetailDestination.Favorites -> req.source.type == PlaybackSourceType.FAVORITES
+            DetailDestination.HiddenTracks -> req.source.type == PlaybackSourceType.HIDDEN_TRACKS
             is DetailDestination.SmartPlaylist ->
                 req.source.type == PlaybackSourceType.SMART_PLAYLIST && req.source.sourceId == destination.type.key
             is DetailDestination.UserPlaylistDetail ->
@@ -168,9 +175,10 @@ fun PlaylistDetailScreen(
         )
 
         if (tracks.isEmpty()) {
+            val isHiddenScreen = destination is DetailDestination.HiddenTracks
             EmptyLibraryPlaceholder(
-                title = strings.noTracksTitle,
-                subtitle = strings.noTracksSubtitle
+                title = if (isHiddenScreen) strings.noHiddenTracksTitle else strings.noTracksTitle,
+                subtitle = if (isHiddenScreen) strings.noHiddenTracksSubtitle else strings.noTracksSubtitle
             )
         } else {
             LazyColumn(
@@ -233,6 +241,12 @@ fun PlaylistDetailScreen(
                         onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
                         onEditMetadata = { viewModel.openMetadataEditor(track) },
                         onRemoveFromPlaylist = removeCallback,
+                        onHideTrack = if (destination !is DetailDestination.HiddenTracks) {
+                            { viewModel.hideTrack(track) }
+                        } else null,
+                        onUnhideTrack = if (destination is DetailDestination.HiddenTracks) {
+                            { viewModel.unhideTrack(track) }
+                        } else null,
                         onDeleteFromDevice = { viewModel.requestDeleteTracks(listOf(track)) }
                     )
                 }
