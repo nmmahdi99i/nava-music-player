@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
@@ -67,6 +68,7 @@ import com.nava.music.ui.viewmodel.MainViewModel
 fun PlaylistsScreen(
     viewModel: MainViewModel,
     favoritesCount: Int,
+    hiddenCount: Int,
     userPlaylists: List<UserPlaylist>,
     bottomContentPadding: PaddingValues,
     onOpenDetail: (DetailDestination) -> Unit,
@@ -220,6 +222,55 @@ fun PlaylistsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+            }
+
+            item(key = "hidden_musics_card") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navaGlassCard(shape = RoundedCornerShape(20.dp))
+                        .clickable { onOpenDetail(DetailDestination.HiddenTracks) }
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(Color(0xFF94A3B8).copy(alpha = 0.20f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = strings.hiddenMusics,
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.hiddenMusics,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = strings.hiddenTracksDesc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = strings.tracksCount(hiddenCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
