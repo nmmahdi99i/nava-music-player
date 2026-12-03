@@ -1,11 +1,7 @@
 package com.nava.music.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,93 +26,41 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.nava.music.domain.model.PlaybackUiState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nava.music.domain.model.Track
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
 import com.nava.music.ui.theme.navaGlassCard
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MiniPlayer(
-    playbackState: PlaybackUiState,
+    track: Track,
+    isPlaying: Boolean,
+    durationMs: Long,
+    positionMsFlow: StateFlow<Long>,
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onLocateTrack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val track = playbackState.currentTrack ?: return
     val strings = LocalStrings.current
-    val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
-
-    val progress = if (playbackState.durationMs > 0L) {
-        (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-
-    // ژست کشیدن رو به بالا (Swipe Up) برای باز کردن صفحه تمام‌صفحه پخش
-    val dragOffsetY = remember { Animatable(0f) }
-    val openThresholdPx = with(density) { 44.dp.toPx() }
-    val maxLiftPx = with(density) { 84.dp.toPx() }
     val cardShape = RoundedCornerShape(22.dp)
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .graphicsLayer { translationY = dragOffsetY.value }
-            .shadow(
-                elevation = 14.dp,
-                shape = cardShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-            )
-            .navaGlassCard(shape = cardShape, borderWidth = 1.dp)
-            .pointerInput(track.id) {
-                detectVerticalDragGestures(
-                    onVerticalDrag = { change, dragAmount ->
-                        val next = (dragOffsetY.value + dragAmount).coerceIn(-maxLiftPx, 0f)
-                        if (next < 0f || dragOffsetY.value < 0f) {
-                            change.consume()
-                            scope.launch { dragOffsetY.snapTo(next) }
-                        }
-                    },
-                    onDragEnd = {
-                        val shouldOpen = dragOffsetY.value <= -openThresholdPx
-                        scope.launch {
-                            dragOffsetY.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            )
-                        }
-                        if (shouldOpen) {
-                            onOpenNowPlaying()
-                        }
-                    },
-                    onDragCancel = {
-                        scope.launch { dragOffsetY.animateTo(0f) }
-                    }
-                )
-            }
+            .navaGlassCard(shape = cardShape, borderWidth = 0.9.dp)
             .clickable(onClick = onOpenNowPlaying)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // دستگیره شیشه‌ای ظریف برای نشان دادن قابلیت کشیدن رو به بالا
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -135,10 +79,10 @@ fun MiniPlayer(
             ) {
                 TrackArtworkImage(
                     track = track,
-                    cornerRadius = 13.dp,
-                    shadowElevation = 4.dp,
+                    cornerRadius = 12.dp,
+                    shadowElevation = 0.dp,
                     iconSize = 20.dp,
-                    decodeSizePx = 160,
+                    decodeSizePx = 144,
                     modifier = Modifier.size(44.dp)
                 )
 
@@ -183,7 +127,7 @@ fun MiniPlayer(
                 ) {
                     IconButton(onClick = onTogglePlayPause) {
                         Icon(
-                            imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(21.dp)
@@ -204,17 +148,34 @@ fun MiniPlayer(
                 }
             }
 
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-                    .padding(horizontal = 14.dp)
-                    .clip(RoundedCornerShape(2.dp)),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            MiniProgressBar(
+                durationMs = durationMs,
+                positionMsFlow = positionMsFlow
             )
+
             Spacer(modifier = Modifier.height(5.dp))
         }
     }
+}
+
+@Composable
+private fun MiniProgressBar(
+    durationMs: Long,
+    positionMsFlow: StateFlow<Long>
+) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val progress = if (durationMs > 0L) {
+        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+            .padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(2.dp)),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    )
 }
