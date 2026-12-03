@@ -9,8 +9,11 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -20,13 +23,13 @@ import com.nava.music.MainActivity
 import com.nava.music.NavaApplication
 import com.nava.music.domain.model.PlaybackSource
 import com.nava.music.domain.model.PlaybackSourceType
+import com.nava.music.domain.model.RepeatModeState
 import com.nava.music.domain.model.SmartPlaylistType
 import com.nava.music.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,17 +39,162 @@ class NavaPlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var mediaSession: MediaSession? = null
+    private var exoPlayer: ExoPlayer? = null
     private var audioManager: AudioManager? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var serviceCreatedAtMs: Long = 0L
+    private var isResumingFromSaved: Boolean = false
 
     private val sessionCallback = object : MediaSession.Callback {
+
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                .buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_PREPARE)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailablePlayerCommands(playerCommands)
+                .build()
+        }
+
         override fun onPlaybackResumption(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             return serviceScope.future {
                 buildResumptionMediaItems()
+            }
+        }
+
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            intent: Intent
+        ): Boolean {
+            val keyEvent: KeyEvent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+            }
+            if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN) {
+                val isPlayAction = keyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                    keyEvent.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                    keyEvent.keyCode == KeyEvent.KEYCODE_HEADSETHOOK
+
+                val player = exoPlayer
+                if (isPlayAction && player != null) {
+                    if (player.mediaItemCount == 0) {
+                        resumeSavedSessionIntoPlayer(autoPlay = true)
+                        return true
+                    } else if (!player.isPlaying) {
+                        wakeAndPlay(player)
+                        return true
+                    }
+                }
+            }
+            return super.onMediaButtonEvent(session, controllerInfo, intent)
+        }
+    }
+
+    private inner class ResumablePlayer(private val inner: ExoPlayer) : ForwardingPlayer(inner) {
+
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands()
+                .buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_PREPARE)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            if (command == Player.COMMAND_PLAY_PAUSE || command == Player.COMMAND_PREPARE) {
+                return true
+            }
+            return super.isCommandAvailable(command)
+        }
+
+        override fun play() {
+            if (inner.mediaItemCount == 0) {
+                resumeSavedSessionIntoPlayer(autoPlay = true)
+            } else {
+                wakeAndPlay(inner)
+            }
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) {
+                if (inner.mediaItemCount == 0) {
+                    resumeSavedSessionIntoPlayer(autoPlay = true)
+                    return
+                }
+                inner.volume = 1.0f
+                if (inner.playbackState == Player.STATE_ENDED) {
+                    inner.seekTo(inner.currentMediaItemIndex.coerceAtLeast(0), 0L)
+                    inner.prepare()
+                } else if (inner.playbackState == Player.STATE_IDLE) {
+                    inner.prepare()
+                }
+            }
+            super.setPlayWhenReady(playWhenReady)
+        }
+
+        override fun prepare() {
+            if (inner.mediaItemCount == 0) {
+                resumeSavedSessionIntoPlayer(autoPlay = false)
+            } else {
+                super.prepare()
+            }
+        }
+    }
+
+    private fun wakeAndPlay(player: ExoPlayer) {
+        player.volume = 1.0f
+        if (player.playbackState == Player.STATE_ENDED) {
+            player.seekTo(player.currentMediaItemIndex.coerceAtLeast(0), 0L)
+            player.prepare()
+        } else if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+            player.prepare()
+        }
+        player.play()
+    }
+
+    private fun resumeSavedSessionIntoPlayer(autoPlay: Boolean) {
+        if (isResumingFromSaved) return
+        val player = exoPlayer ?: return
+        isResumingFromSaved = true
+        serviceScope.launch {
+            try {
+                val resumed = buildResumptionMediaItems()
+                if (resumed.mediaItems.isNotEmpty()) {
+                    val container = (application as NavaApplication).container
+                    val saved = container.settingsRepository.getPersistedPlaybackState()
+                    player.volume = 1.0f
+                    player.setMediaItems(
+                        resumed.mediaItems,
+                        resumed.startIndex,
+                        resumed.startPositionMs
+                    )
+                    player.repeatMode = when (saved.repeatMode) {
+                        RepeatModeState.OFF -> Player.REPEAT_MODE_OFF
+                        RepeatModeState.ONE -> Player.REPEAT_MODE_ONE
+                        RepeatModeState.ALL -> Player.REPEAT_MODE_ALL
+                    }
+                    player.prepare()
+                    if (autoPlay) {
+                        player.play()
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                isResumingFromSaved = false
             }
         }
     }
@@ -67,8 +215,8 @@ class NavaPlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        exoPlayer = player
 
-        // اتصال اکولایزر و تقویت باس به سشن صوتی پلیر
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
             container.audioEffectsManager.attachToSession(player.audioSessionId)
         }
@@ -76,6 +224,18 @@ class NavaPlaybackService : MediaSessionService() {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
                     container.audioEffectsManager.attachToSession(audioSessionId)
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying && player.mediaItemCount > 0) {
+                    persistServicePlayerSnapshot(player)
+                }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (mediaItem != null) {
+                    persistServicePlayerSnapshot(player)
                 }
             }
         })
@@ -90,12 +250,36 @@ class NavaPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val resumablePlayer = ResumablePlayer(player)
+        mediaSession = MediaSession.Builder(this, resumablePlayer)
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(sessionCallback)
             .build()
 
         registerBluetoothAutoPlayMonitor()
+    }
+
+    private fun persistServicePlayerSnapshot(player: ExoPlayer) {
+        val currentItem = player.currentMediaItem ?: return
+        val trackId = currentItem.mediaId.toLongOrNull() ?: return
+        val positionMs = player.currentPosition.coerceAtLeast(0L)
+        val queueIndex = player.currentMediaItemIndex.coerceAtLeast(0)
+        val container = (application as? NavaApplication)?.container ?: return
+
+        container.applicationScope.launch(Dispatchers.IO) {
+            try {
+                val prev = container.settingsRepository.getPersistedPlaybackState()
+                container.settingsRepository.savePlaybackSession(
+                    trackId = trackId,
+                    positionMs = positionMs,
+                    source = PlaybackSource(prev.sourceType, prev.sourceId, prev.sourceTitle),
+                    shuffleEnabled = prev.shuffleEnabled,
+                    repeatMode = prev.repeatMode,
+                    queueIndex = queueIndex
+                )
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun registerBluetoothAutoPlayMonitor() {
@@ -104,7 +288,6 @@ class NavaPlaybackService : MediaSessionService() {
 
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                // نادیده گرفتن رویداد اولیه هنگام ساخت سرویس
                 if (System.currentTimeMillis() - serviceCreatedAtMs < 1_800L) return
                 val hasBluetoothOutput = addedDevices?.any { dev ->
                     dev.isSink && (
@@ -122,25 +305,13 @@ class NavaPlaybackService : MediaSessionService() {
                     val settings = container.settingsRepository.getCurrentSettings()
                     if (!settings.autoPlayOnBluetooth) return@launch
 
-                    val player = mediaSession?.player ?: return@launch
+                    val player = exoPlayer ?: return@launch
                     if (player.isPlaying) return@launch
 
                     if (player.mediaItemCount > 0) {
-                        if (player.playbackState == Player.STATE_IDLE) {
-                            player.prepare()
-                        }
-                        player.play()
+                        wakeAndPlay(player)
                     } else {
-                        val resumed = buildResumptionMediaItems()
-                        if (resumed.mediaItems.isNotEmpty()) {
-                            player.setMediaItems(
-                                resumed.mediaItems,
-                                resumed.startIndex,
-                                resumed.startPositionMs
-                            )
-                            player.prepare()
-                            player.play()
-                        }
+                        resumeSavedSessionIntoPlayer(autoPlay = true)
                     }
                 }
             }
@@ -152,11 +323,8 @@ class NavaPlaybackService : MediaSessionService() {
     private suspend fun buildResumptionMediaItems(): MediaSession.MediaItemsWithStartPosition {
         val container = (application as NavaApplication).container
         val allTracks = container.musicRepository.getTracksSnapshotForService()
-        if (allTracks.isEmpty()) {
-            return MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
-        }
-
         val saved = container.settingsRepository.getPersistedPlaybackState()
+
         val source = PlaybackSource(
             type = saved.sourceType,
             sourceId = saved.sourceId,
@@ -164,10 +332,13 @@ class NavaPlaybackService : MediaSessionService() {
         )
 
         val sourceTracks = resolveSourceTracks(source, allTracks)
-        val effectiveList = if (saved.lastTrackId != -1L && sourceTracks.any { it.id == saved.lastTrackId }) {
-            sourceTracks
-        } else {
-            allTracks
+        val effectiveList = when {
+            saved.lastTrackId != -1L && sourceTracks.any { it.id == saved.lastTrackId } -> sourceTracks
+            allTracks.isNotEmpty() -> allTracks
+            else -> sourceTracks
+        }
+        if (effectiveList.isEmpty()) {
+            return MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
         }
 
         val startIndex = when {
@@ -193,16 +364,28 @@ class NavaPlaybackService : MediaSessionService() {
         return try {
             when (source.type) {
                 PlaybackSourceType.ALL_TRACKS -> fallbackAll
-                PlaybackSourceType.FAVORITES -> repo.favoriteTracks.first()
+                PlaybackSourceType.FAVORITES -> repo.getFavoriteTracksSnapshot(fallbackAll)
                 PlaybackSourceType.PLAYLIST -> {
                     val id = source.sourceId.toLongOrNull() ?: return fallbackAll
-                    repo.observePlaylistTracks(id).first()
+                    repo.getPlaylistTracksSnapshot(id, fallbackAll)
                 }
                 PlaybackSourceType.SMART_PLAYLIST -> {
                     val smart = SmartPlaylistType.fromKey(source.sourceId) ?: return fallbackAll
-                    repo.observeSmartPlaylistTracks(smart).first()
+                    when (smart) {
+                        SmartPlaylistType.MOST_PLAYED -> fallbackAll
+                            .filter { it.playCount > 0 }
+                            .sortedWith(compareByDescending<Track> { it.playCount }.thenByDescending { it.lastPlayedAt })
+                        SmartPlaylistType.RECENTLY_ADDED -> fallbackAll.sortedByDescending { it.dateAddedSec }
+                        SmartPlaylistType.RECENTLY_PLAYED -> fallbackAll
+                            .filter { it.lastPlayedAt > 0L }
+                            .sortedByDescending { it.lastPlayedAt }
+                        SmartPlaylistType.FORGOTTEN -> fallbackAll
+                    }
                 }
-                PlaybackSourceType.FOLDER -> repo.observeFolderTracks(source.sourceId).first()
+                PlaybackSourceType.FOLDER -> fallbackAll.filter {
+                    it.relativePath.equals(source.sourceId, ignoreCase = true)
+                }
+                PlaybackSourceType.HIDDEN_TRACKS -> repo.getHiddenTracksSnapshot()
                 PlaybackSourceType.SEARCH -> fallbackAll
             }.ifEmpty { fallbackAll }
         } catch (_: Throwable) {
@@ -215,17 +398,21 @@ class NavaPlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
+        val player = exoPlayer
         if (player == null ||
             !player.playWhenReady ||
             player.mediaItemCount == 0 ||
             player.playbackState == Player.STATE_ENDED
         ) {
+            if (player != null && player.mediaItemCount > 0) {
+                persistServicePlayerSnapshot(player)
+            }
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        exoPlayer?.let { persistServicePlayerSnapshot(it) }
         audioDeviceCallback?.let { cb ->
             try {
                 audioManager?.unregisterAudioDeviceCallback(cb)
@@ -237,11 +424,10 @@ class NavaPlaybackService : MediaSessionService() {
 
         (application as? NavaApplication)?.container?.audioEffectsManager?.release()
 
-        mediaSession?.run {
-            player.release()
-            release()
-        }
+        mediaSession?.release()
         mediaSession = null
+        exoPlayer?.release()
+        exoPlayer = null
         serviceScope.cancel()
         super.onDestroy()
     }
