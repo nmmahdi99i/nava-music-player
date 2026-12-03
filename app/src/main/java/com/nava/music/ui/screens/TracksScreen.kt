@@ -1,6 +1,8 @@
 package com.nava.music.ui.screens
 
 import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -72,25 +77,28 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.nava.music.domain.model.AppSettings
 import com.nava.music.domain.model.LocateTrackRequest
 import com.nava.music.domain.model.PlaybackSource
 import com.nava.music.domain.model.PlaybackSourceType
-import com.nava.music.domain.model.PlaybackUiState
 import com.nava.music.domain.model.SearchPlaybackMode
 import com.nava.music.domain.model.Track
 import com.nava.music.ui.components.TrackRow
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.navaGlassCard
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
 fun TracksScreen(
     tracks: List<Track>,
-    playbackState: PlaybackUiState,
+    currentTrackId: Long?,
+    isPlaying: Boolean,
     settings: AppSettings,
     isRefreshing: Boolean,
+    hasCompletedInitialLoad: Boolean,
     isSearchActive: Boolean,
     searchQuery: String,
     searchResults: List<Track>,
@@ -168,11 +176,13 @@ fun TracksScreen(
     val showingSearchResults = isSearchActive && searchQuery.isNotBlank()
     val displayedTracks = if (showingSearchResults) searchResults else sortedTracks
 
-    val source = PlaybackSource(
-        type = PlaybackSourceType.ALL_TRACKS,
-        sourceId = "all",
-        sourceTitle = strings.tabTracks
-    )
+    val source = remember(strings.tabTracks) {
+        PlaybackSource(
+            type = PlaybackSourceType.ALL_TRACKS,
+            sourceId = "all",
+            sourceTitle = strings.tabTracks
+        )
+    }
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
@@ -208,7 +218,8 @@ fun TracksScreen(
                     title = {
                         Text(
                             text = strings.selectedCount(selectedTrackIds.size),
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     },
                     navigationIcon = {
@@ -217,9 +228,7 @@ fun TracksScreen(
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = { onSelectAllTracks(displayedTracks.map { it.id }) }
-                        ) {
+                        IconButton(onClick = { onSelectAllTracks(displayedTracks.map { it.id }) }) {
                             Icon(Icons.Rounded.SelectAll, contentDescription = strings.selectAll)
                         }
                         IconButton(onClick = onBatchAddToPlaylist) {
@@ -258,7 +267,11 @@ fun TracksScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onCloseSearch) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = strings.back,
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                         OutlinedTextField(
                             value = searchQuery,
@@ -326,61 +339,80 @@ fun TracksScreen(
                 TopAppBar(
                     title = {
                         Column {
-                            Text(strings.appName, style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                text = strings.tracksCount(sortedTracks.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = strings.appName,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
+                            if (hasCompletedInitialLoad || sortedTracks.isNotEmpty()) {
+                                Text(
+                                    text = strings.tracksCount(sortedTracks.size),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     },
                     actions = {
-                        // جستجو مستقیم در نوار بالا به جای دکمه رفرش
                         IconButton(onClick = onOpenSearch) {
-                            Icon(Icons.Rounded.Search, contentDescription = strings.tabSearch)
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = strings.tabSearch,
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                         Box {
                             IconButton(onClick = { sortMenuExpanded = true }) {
-                                Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = null)
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
                             }
-                            DropdownMenu(
-                                expanded = sortMenuExpanded,
-                                onDismissRequest = { sortMenuExpanded = false }
-                            ) {
-                                sortOptions.forEachIndexed { index, label ->
-                                    val selected = sortMode == index
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = label,
-                                                color = if (selected) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurface
-                                                }
-                                            )
-                                        },
-                                        trailingIcon = if (selected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
+                            if (sortMenuExpanded) {
+                                DropdownMenu(
+                                    expanded = true,
+                                    onDismissRequest = { sortMenuExpanded = false }
+                                ) {
+                                    sortOptions.forEachIndexed { index, label ->
+                                        val selected = sortMode == index
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = label,
+                                                    color = if (selected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
                                                 )
+                                            },
+                                            trailingIcon = if (selected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                sortMode = index
+                                                sortPrefs.edit().putInt("tracks_sort_mode", index).apply()
+                                                sortMenuExpanded = false
                                             }
-                                        } else null,
-                                        onClick = {
-                                            sortMode = index
-                                            sortPrefs.edit().putInt("tracks_sort_mode", index).apply()
-                                            sortMenuExpanded = false
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
                         IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = strings.settings)
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.settings,
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -398,17 +430,45 @@ fun TracksScreen(
                     title = strings.searchNoResults,
                     subtitle = ""
                 )
-            } else if (displayedTracks.isEmpty()) {
+            } else if (displayedTracks.isEmpty() && hasCompletedInitialLoad) {
                 EmptyLibraryPlaceholder(
                     title = strings.noTracksTitle,
                     subtitle = strings.noTracksSubtitle,
                     actionLabel = strings.refreshLibrary,
                     onAction = onRefresh
                 )
-            } else {
+            } else if (displayedTracks.isNotEmpty()) {
                 var isFastScrolling by remember { mutableStateOf(false) }
+                var dragFraction by remember { mutableFloatStateOf(0f) }
                 var fastScrollLetter by remember { mutableStateOf("") }
                 var railHeightPx by remember { mutableFloatStateOf(1f) }
+                var showScrollbar by remember { mutableStateOf(false) }
+
+                val totalItems = sortedTracks.size
+                val scrollFraction by remember(totalItems) {
+                    derivedStateOf {
+                        val visibleCount = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+                        val maxFirst = (totalItems - visibleCount + 1).coerceAtLeast(1)
+                        (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+
+                LaunchedEffect(listState.isScrollInProgress, isFastScrolling) {
+                    if (listState.isScrollInProgress || isFastScrolling) {
+                        showScrollbar = true
+                    } else {
+                        delay(1_200L)
+                        showScrollbar = false
+                    }
+                }
+
+                val scrollbarAlpha by animateFloatAsState(
+                    targetValue = if (showScrollbar) 1f else 0f,
+                    animationSpec = tween(durationMillis = 260),
+                    label = "fastScrollAlpha"
+                )
+
+                val thumbHeightPx = with(density) { 48.dp.toPx() }
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
@@ -460,8 +520,8 @@ fun TracksScreen(
                             val isSelected = track.id in selectedTrackIds
                             TrackRow(
                                 track = track,
-                                isCurrentTrack = playbackState.currentTrack?.id == track.id,
-                                isPlaying = playbackState.isPlaying,
+                                isCurrentTrack = currentTrackId == track.id,
+                                isPlaying = isPlaying,
                                 isHighlighted = highlightedTrackId == track.id,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = isSelected,
@@ -484,20 +544,21 @@ fun TracksScreen(
                         }
                     }
 
-                    // نوار اسکرول سریع برای آرشیوهای بزرگ (۲۰ آهنگ به بالا)
+                    // اسکرولر پویای کنار صفحه (همگام با لیست حرکت می‌کند و در سکون محو می‌شود)
                     if (!showingSearchResults && sortedTracks.size >= 20) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .fillMaxHeight(0.68f)
-                                .width(22.dp)
-                                .padding(end = 2.dp)
+                                .fillMaxHeight(0.76f)
+                                .width(20.dp)
+                                .padding(end = 3.dp)
                                 .onSizeChanged { railHeightPx = it.height.toFloat().coerceAtLeast(1f) }
                                 .pointerInput(sortedTracks.size) {
                                     detectVerticalDragGestures(
                                         onDragStart = { offset ->
                                             isFastScrolling = true
                                             val frac = (offset.y / railHeightPx).coerceIn(0f, 1f)
+                                            dragFraction = frac
                                             val idx = (frac * sortedTracks.lastIndex).toInt().coerceIn(0, sortedTracks.lastIndex)
                                             fastScrollLetter = sortedTracks[idx].title.trim().firstOrNull()?.uppercase() ?: "#"
                                             scope.launch { listState.scrollToItem(idx + 1) }
@@ -505,6 +566,7 @@ fun TracksScreen(
                                         onVerticalDrag = { change, _ ->
                                             change.consume()
                                             val frac = (change.position.y / railHeightPx).coerceIn(0f, 1f)
+                                            dragFraction = frac
                                             val idx = (frac * sortedTracks.lastIndex).toInt().coerceIn(0, sortedTracks.lastIndex)
                                             fastScrollLetter = sortedTracks[idx].title.trim().firstOrNull()?.uppercase() ?: "#"
                                             scope.launch { listState.scrollToItem(idx + 1) }
@@ -512,17 +574,23 @@ fun TracksScreen(
                                         onDragEnd = { isFastScrolling = false },
                                         onDragCancel = { isFastScrolling = false }
                                     )
-                                },
-                            contentAlignment = Alignment.Center
+                                }
                         ) {
+                            val travelPx = (railHeightPx - thumbHeightPx).coerceAtLeast(0f)
+                            val activeFraction = if (isFastScrolling) dragFraction else scrollFraction
+                            val thumbTopPx = (activeFraction * travelPx).toInt()
+
                             Box(
                                 modifier = Modifier
-                                    .width(4.dp)
-                                    .height(52.dp)
+                                    .align(Alignment.TopEnd)
+                                    .offset { IntOffset(0, thumbTopPx) }
+                                    .alpha(scrollbarAlpha)
+                                    .width(if (isFastScrolling) 6.dp else 4.dp)
+                                    .height(48.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (isFastScrolling) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                                     )
                             )
                         }
