@@ -10,7 +10,8 @@ data class NavaBackupPayload(
     val playlists: List<BackupPlaylist> = emptyList(),
     val favoriteTrackIds: List<Long> = emptyList(),
     val trackStats: List<BackupTrackStats> = emptyList(),
-    val metadataOverrides: List<BackupMetadataOverride> = emptyList()
+    val metadataOverrides: List<BackupMetadataOverride> = emptyList(),
+    val hiddenTrackIds: List<Long> = emptyList()
 )
 
 @Serializable
