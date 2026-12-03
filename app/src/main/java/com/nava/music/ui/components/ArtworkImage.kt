@@ -41,41 +41,57 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.nava.music.domain.model.Track
 import java.io.File
+import java.util.Collections
+
+private object ArtworkFailureCache {
+    val failedKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
+}
 
 @Composable
 fun TrackArtworkImage(
     track: Track?,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 14.dp,
-    shadowElevation: Dp = 4.dp,
+    shadowElevation: Dp = 0.dp,
     iconSize: Dp = 24.dp,
-    decodeSizePx: Int = 256
+    decodeSizePx: Int = 220
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
-    var loadFailed by remember(track?.id, track?.customArtworkPath, track?.albumId) {
-        mutableStateOf(false)
+
+    val failureKey = remember(track?.id, track?.customArtworkPath, track?.albumId) {
+        if (track == null) null
+        else if (!track.customArtworkPath.isNullOrBlank()) "c_${track.customArtworkPath}"
+        else "a_${track.albumId}"
     }
 
-    val model: Any? = remember(track?.id, track?.customArtworkPath, track?.artworkUri) {
-        if (track == null) null
-        else track.customArtworkPath?.let(::File)?.takeIf { it.exists() } ?: track.artworkUri
+    var loadFailed by remember(failureKey) {
+        mutableStateOf(failureKey != null && ArtworkFailureCache.failedKeys.contains(failureKey))
     }
 
-    val cacheKey = remember(track?.id, track?.customArtworkPath, track?.albumId, decodeSizePx) {
+    val model: Any? = remember(failureKey, track?.artworkUri) {
         if (track == null) null
-        else if (!track.customArtworkPath.isNullOrBlank()) "custom_${track.customArtworkPath}_$decodeSizePx"
-        else "album_${track.albumId}_$decodeSizePx"
+        else if (!track.customArtworkPath.isNullOrBlank()) File(track.customArtworkPath)
+        else track.artworkUri
+    }
+
+    val cacheKey = remember(failureKey, decodeSizePx) {
+        failureKey?.let { "${it}_$decodeSizePx" }
+    }
+
+    val baseModifier = if (shadowElevation > 0.dp) {
+        modifier.shadow(
+            elevation = shadowElevation,
+            shape = shape,
+            ambientColor = Color.Black.copy(alpha = 0.28f),
+            spotColor = Color.Black.copy(alpha = 0.30f)
+        )
+    } else {
+        modifier
     }
 
     Box(
-        modifier = modifier
-            .shadow(
-                elevation = shadowElevation,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.28f),
-                spotColor = Color.Black.copy(alpha = 0.30f)
-            )
+        modifier = baseModifier
             .clip(shape)
             .background(
                 Brush.linearGradient(
@@ -94,9 +110,7 @@ fun TrackArtworkImage(
                 tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.72f),
                 modifier = Modifier.size(iconSize)
             )
-        }
-
-        if (model != null && !loadFailed) {
+        } else {
             val request = remember(model, cacheKey) {
                 ImageRequest.Builder(context)
                     .data(model)
@@ -105,14 +119,19 @@ fun TrackArtworkImage(
                     .diskCacheKey(cacheKey)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(160)
+                    .crossfade(false)
                     .build()
             }
             AsyncImage(
                 model = request,
                 contentDescription = track?.title,
                 contentScale = ContentScale.Crop,
-                onError = { loadFailed = true },
+                onError = {
+                    if (failureKey != null) {
+                        ArtworkFailureCache.failedKeys.add(failureKey)
+                    }
+                    loadFailed = true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -128,10 +147,17 @@ fun FolderArtworkImage(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerRadius)
-    var loadFailed by remember(artworkUri, customArtworkPath) { mutableStateOf(false) }
+    val failureKey = remember(artworkUri, customArtworkPath) {
+        if (!customArtworkPath.isNullOrBlank()) "fc_$customArtworkPath"
+        else artworkUri?.toString()?.let { "fu_$it" }
+    }
 
-    val model: Any? = remember(artworkUri, customArtworkPath) {
-        customArtworkPath?.let(::File)?.takeIf { it.exists() } ?: artworkUri
+    var loadFailed by remember(failureKey) {
+        mutableStateOf(failureKey != null && ArtworkFailureCache.failedKeys.contains(failureKey))
+    }
+
+    val model: Any? = remember(failureKey) {
+        if (!customArtworkPath.isNullOrBlank()) File(customArtworkPath) else artworkUri
     }
 
     Box(
@@ -154,19 +180,28 @@ fun FolderArtworkImage(
                 tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(24.dp)
             )
-        }
-        if (model != null && !loadFailed) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+        } else {
+            val request = remember(model, failureKey) {
+                ImageRequest.Builder(context)
                     .data(model)
-                    .size(180)
+                    .size(160)
+                    .memoryCacheKey(failureKey)
+                    .diskCacheKey(failureKey)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
-                    .crossfade(150)
-                    .build(),
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                onError = { loadFailed = true },
+                onError = {
+                    if (failureKey != null) {
+                        ArtworkFailureCache.failedKeys.add(failureKey)
+                    }
+                    loadFailed = true
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -179,6 +214,25 @@ fun AnimatedEqualizer(
     color: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
 ) {
+    if (!isPlaying) {
+        Row(
+            modifier = modifier.height(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            listOf(0.32f, 0.55f, 0.28f).forEach { fraction ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(16.dp * fraction)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(color)
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "eqTransition")
     val bar1 by transition.animateFloat(
         initialValue = 0.25f,
@@ -208,14 +262,12 @@ fun AnimatedEqualizer(
         label = "eq3"
     )
 
-    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.32f, 0.55f, 0.28f)
-
     Row(
         modifier = modifier.height(16.dp),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        heights.forEach { fraction ->
+        listOf(bar1, bar2, bar3).forEach { fraction ->
             Box(
                 modifier = Modifier
                     .width(3.dp)
