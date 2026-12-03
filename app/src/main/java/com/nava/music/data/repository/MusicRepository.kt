@@ -9,9 +9,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import com.nava.music.data.local.db.HiddenTrackEntity
 import com.nava.music.data.local.db.MetadataOverrideEntity
 import com.nava.music.data.local.db.MusicDao
 import com.nava.music.data.local.db.PlaylistEntity
+import com.nava.music.data.local.db.TrackStatsEntity
 import com.nava.music.data.local.mediastore.MediaStoreScanner
 import com.nava.music.data.local.mediastore.RawMediaTrack
 import com.nava.music.data.local.prefs.SettingsRepository
@@ -50,6 +52,14 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+
+private data class LibrarySnapshotBundle(
+    val rawTracks: List<RawMediaTrack>?,
+    val overrides: List<MetadataOverrideEntity>,
+    val favoriteIds: List<Long>,
+    val stats: List<TrackStatsEntity>,
+    val hiddenIds: List<Long>
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MusicRepository(
@@ -110,6 +120,22 @@ class MusicRepository(
             initialValue = null
         )
 
+    private val libraryBundleFlow: Flow<LibrarySnapshotBundle> = combine(
+        rawTracksFlow,
+        musicDao.observeAllMetadataOverrides(),
+        musicDao.observeFavoriteTrackIds(),
+        musicDao.observeAllTrackStats(),
+        musicDao.observeHiddenTrackIds()
+    ) { rawTracks, overrides, favoriteIds, stats, hiddenIds ->
+        LibrarySnapshotBundle(
+            rawTracks = rawTracks,
+            overrides = overrides,
+            favoriteIds = favoriteIds,
+            stats = stats,
+            hiddenIds = hiddenIds
+        )
+    }
+
     val allDeviceFolders: StateFlow<List<AudioFolder>> = combine(
         rawTracksFlow,
         settingsRepository.settingsFlow
@@ -139,67 +165,28 @@ class MusicRepository(
         )
 
     val tracks: StateFlow<List<Track>> = combine(
-        rawTracksFlow,
-        musicDao.observeAllMetadataOverrides(),
-        musicDao.observeFavoriteTrackIds(),
-        musicDao.observeAllTrackStats(),
+        libraryBundleFlow,
         settingsRepository.settingsFlow
-    ) { rawTracks, overrides, favoriteIds, stats, settings ->
-        // تا وقتی اسکن پس‌زمینه آماده نشده، دقیقاً کش فوری را نگه دار (صفر بار فلاش «0 tracks»)
+    ) { bundle, settings ->
+        val rawTracks = bundle.rawTracks
         if (rawTracks == null) {
-            return@combine initialCachedTracks
+            val hiddenSet = bundle.hiddenIds.toHashSet()
+            return@combine if (hiddenSet.isEmpty()) initialCachedTracks
+            else initialCachedTracks.filterNot { it.id in hiddenSet }
         }
 
-        val overrideMap = overrides.associateBy { it.trackId }
-        val favoriteSet = favoriteIds.toHashSet()
-        val statsMap = stats.associateBy { it.trackId }
+        val overrideMap = bundle.overrides.associateBy { it.trackId }
+        val favoriteSet = bundle.favoriteIds.toHashSet()
+        val statsMap = bundle.stats.associateBy { it.trackId }
+        val hiddenSet = bundle.hiddenIds.toHashSet()
         val minDurationMs = settings.minDurationSeconds.toLong() * 1000L
 
         rawTracks
             .asSequence()
+            .filter { raw -> raw.id !in hiddenSet }
             .filter { raw -> raw.durationMs >= minDurationMs }
             .filter { raw -> passesFolderFilter(raw.relativePath, settings) }
-            .map { raw ->
-                val override = overrideMap[raw.id]
-                val stat = statsMap[raw.id]
-                val validCustomArt = override?.customArtworkPath?.takeIf { path ->
-                    path.isNotBlank() && File(path).exists()
-                }
-                val finalTitle = override?.customTitle?.takeIf { it.isNotBlank() } ?: raw.title
-                val finalArtist = override?.customArtist?.takeIf { it.isNotBlank() } ?: raw.artist
-                val finalAlbum = override?.customAlbum?.takeIf { it.isNotBlank() } ?: raw.album
-                val hasCustom = override != null && (
-                    !override.customTitle.isNullOrBlank() ||
-                        !override.customArtist.isNullOrBlank() ||
-                        !override.customAlbum.isNullOrBlank() ||
-                        validCustomArt != null
-                    )
-
-                Track(
-                    id = raw.id,
-                    contentUri = raw.contentUri,
-                    originalTitle = raw.title,
-                    originalArtist = raw.artist,
-                    originalAlbum = raw.album,
-                    title = finalTitle,
-                    artist = finalArtist,
-                    album = finalAlbum,
-                    albumId = raw.albumId,
-                    artworkUri = raw.artworkUri,
-                    customArtworkPath = validCustomArt,
-                    hasCustomMetadata = hasCustom,
-                    durationMs = raw.durationMs,
-                    dateAddedSec = raw.dateAddedSec,
-                    bucketId = raw.bucketId,
-                    relativePath = raw.relativePath,
-                    folderName = raw.folderName,
-                    sizeBytes = raw.sizeBytes,
-                    mimeType = raw.mimeType,
-                    isFavorite = favoriteSet.contains(raw.id),
-                    playCount = stat?.playCount ?: 0,
-                    lastPlayedAt = stat?.lastPlayedAt ?: 0L
-                )
-            }
+            .map { raw -> mapRawToTrack(raw, overrideMap, favoriteSet, statsMap) }
             .sortedBy { it.title.lowercase() }
             .toList()
     }
@@ -216,6 +203,73 @@ class MusicRepository(
             started = SharingStarted.Eagerly,
             initialValue = initialCachedTracks
         )
+
+    val hiddenTracks: StateFlow<List<Track>> = libraryBundleFlow
+        .map { bundle ->
+            val rawTracks = bundle.rawTracks ?: return@map emptyList()
+            if (bundle.hiddenIds.isEmpty()) return@map emptyList()
+            val overrideMap = bundle.overrides.associateBy { it.trackId }
+            val favoriteSet = bundle.favoriteIds.toHashSet()
+            val statsMap = bundle.stats.associateBy { it.trackId }
+            val rawById = rawTracks.associateBy { it.id }
+
+            bundle.hiddenIds.mapNotNull { id ->
+                rawById[id]?.let { raw -> mapRawToTrack(raw, overrideMap, favoriteSet, statsMap) }
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = applicationScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private fun mapRawToTrack(
+        raw: RawMediaTrack,
+        overrideMap: Map<Long, MetadataOverrideEntity>,
+        favoriteSet: Set<Long>,
+        statsMap: Map<Long, TrackStatsEntity>
+    ): Track {
+        val override = overrideMap[raw.id]
+        val stat = statsMap[raw.id]
+        val validCustomArt = override?.customArtworkPath?.takeIf { path ->
+            path.isNotBlank() && File(path).exists()
+        }
+        val finalTitle = override?.customTitle?.takeIf { it.isNotBlank() } ?: raw.title
+        val finalArtist = override?.customArtist?.takeIf { it.isNotBlank() } ?: raw.artist
+        val finalAlbum = override?.customAlbum?.takeIf { it.isNotBlank() } ?: raw.album
+        val hasCustom = override != null && (
+            !override.customTitle.isNullOrBlank() ||
+                !override.customArtist.isNullOrBlank() ||
+                !override.customAlbum.isNullOrBlank() ||
+                validCustomArt != null
+            )
+
+        return Track(
+            id = raw.id,
+            contentUri = raw.contentUri,
+            originalTitle = raw.title,
+            originalArtist = raw.artist,
+            originalAlbum = raw.album,
+            title = finalTitle,
+            artist = finalArtist,
+            album = finalAlbum,
+            albumId = raw.albumId,
+            artworkUri = raw.artworkUri,
+            customArtworkPath = validCustomArt,
+            hasCustomMetadata = hasCustom,
+            durationMs = raw.durationMs,
+            dateAddedSec = raw.dateAddedSec,
+            bucketId = raw.bucketId,
+            relativePath = raw.relativePath,
+            folderName = raw.folderName,
+            sizeBytes = raw.sizeBytes,
+            mimeType = raw.mimeType,
+            isFavorite = favoriteSet.contains(raw.id),
+            playCount = stat?.playCount ?: 0,
+            lastPlayedAt = stat?.lastPlayedAt ?: 0L
+        )
+    }
 
     val visibleFolders: StateFlow<List<AudioFolder>> = tracks
         .map { visibleTracks -> buildFoldersFromTracks(visibleTracks, emptySet()) }
@@ -297,30 +351,61 @@ class MusicRepository(
             tracks.first { it.isNotEmpty() }
         }
         if (!awaited.isNullOrEmpty()) return awaited
-        val scanned = scanner.scanAudioFiles()
-        return scanned.map { raw ->
-            Track(
-                id = raw.id,
-                contentUri = raw.contentUri,
-                originalTitle = raw.title,
-                originalArtist = raw.artist,
-                originalAlbum = raw.album,
-                title = raw.title,
-                artist = raw.artist,
-                album = raw.album,
-                albumId = raw.albumId,
-                artworkUri = raw.artworkUri,
-                customArtworkPath = null,
-                hasCustomMetadata = false,
-                durationMs = raw.durationMs,
-                dateAddedSec = raw.dateAddedSec,
-                bucketId = raw.bucketId,
-                relativePath = raw.relativePath,
-                folderName = raw.folderName,
-                sizeBytes = raw.sizeBytes,
-                mimeType = raw.mimeType
-            )
+        val scanned = withContext(Dispatchers.IO) { scanner.scanAudioFiles() }
+        val hiddenSet = withContext(Dispatchers.IO) {
+            musicDao.getAllHiddenTracksSnapshot().mapTo(HashSet()) { it.trackId }
         }
+        return scanned
+            .filterNot { it.id in hiddenSet }
+            .map { raw ->
+                Track(
+                    id = raw.id,
+                    contentUri = raw.contentUri,
+                    originalTitle = raw.title,
+                    originalArtist = raw.artist,
+                    originalAlbum = raw.album,
+                    title = raw.title,
+                    artist = raw.artist,
+                    album = raw.album,
+                    albumId = raw.albumId,
+                    artworkUri = raw.artworkUri,
+                    customArtworkPath = null,
+                    hasCustomMetadata = false,
+                    durationMs = raw.durationMs,
+                    dateAddedSec = raw.dateAddedSec,
+                    bucketId = raw.bucketId,
+                    relativePath = raw.relativePath,
+                    folderName = raw.folderName,
+                    sizeBytes = raw.sizeBytes,
+                    mimeType = raw.mimeType
+                )
+            }
+    }
+
+    suspend fun getFavoriteTracksSnapshot(allTracks: List<Track>): List<Track> = withContext(Dispatchers.IO) {
+        val favIds = musicDao.getAllFavoritesSnapshot().map { it.trackId }
+        val byId = allTracks.associateBy { it.id }
+        favIds.mapNotNull { byId[it] }
+    }
+
+    suspend fun getPlaylistTracksSnapshot(playlistId: Long, allTracks: List<Track>): List<Track> =
+        withContext(Dispatchers.IO) {
+            val orderedIds = musicDao.observeTrackIdsForPlaylist(playlistId).first()
+            val byId = allTracks.associateBy { it.id }
+            orderedIds.mapNotNull { byId[it] }
+        }
+
+    suspend fun getHiddenTracksSnapshot(): List<Track> = withContext(Dispatchers.IO) {
+        val current = hiddenTracks.value
+        if (current.isNotEmpty()) return@withContext current
+        val hiddenIds = musicDao.getAllHiddenTracksSnapshot().map { it.trackId }
+        if (hiddenIds.isEmpty()) return@withContext emptyList()
+        val rawTracks = rawTracksFlow.value ?: scanner.scanAudioFiles()
+        val overrides = musicDao.getAllMetadataOverridesSnapshot().associateBy { it.trackId }
+        val favorites = musicDao.getAllFavoritesSnapshot().mapTo(HashSet()) { it.trackId }
+        val stats = musicDao.getAllTrackStatsSnapshot().associateBy { it.trackId }
+        val rawById = rawTracks.associateBy { it.id }
+        hiddenIds.mapNotNull { id -> rawById[id]?.let { mapRawToTrack(it, overrides, favorites, stats) } }
     }
 
     fun refreshLibrary() {
@@ -532,6 +617,26 @@ class MusicRepository(
         }
         return trackPath.equals(normalizedSelected, ignoreCase = true) ||
             trackPath.startsWith(normalizedSelected, ignoreCase = true)
+    }
+
+    // ==================== Hidden Tracks ====================
+
+    suspend fun hideTrack(trackId: Long) = withContext(Dispatchers.IO) {
+        musicDao.hideTrack(HiddenTrackEntity(trackId = trackId, hiddenAt = System.currentTimeMillis()))
+    }
+
+    suspend fun hideTracks(trackIds: List<Long>) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val entities = trackIds.distinct().mapIndexed { idx, id ->
+            HiddenTrackEntity(trackId = id, hiddenAt = now - idx)
+        }
+        if (entities.isNotEmpty()) {
+            musicDao.insertHiddenTracks(entities)
+        }
+    }
+
+    suspend fun unhideTrack(trackId: Long) = withContext(Dispatchers.IO) {
+        musicDao.unhideTrack(trackId)
     }
 
     // ==================== Playlists, Favorites & Stats ====================
