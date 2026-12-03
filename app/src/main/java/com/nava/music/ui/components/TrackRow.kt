@@ -29,6 +29,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -76,6 +78,8 @@ fun TrackRow(
     onAddToPlaylist: () -> Unit,
     onEditMetadata: () -> Unit,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    onHideTrack: (() -> Unit)? = null,
+    onUnhideTrack: (() -> Unit)? = null,
     onDeleteFromDevice: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
@@ -385,6 +389,26 @@ fun TrackRow(
                                     onClick = {
                                         menuExpanded = false
                                         onRemoveFromPlaylist()
+                                    }
+                                )
+                            }
+                            if (onHideTrack != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.hideTrack) },
+                                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onHideTrack()
+                                    }
+                                )
+                            }
+                            if (onUnhideTrack != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.unhideTrack) },
+                                    leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onUnhideTrack()
                                     }
                                 )
                             }
