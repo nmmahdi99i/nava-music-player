@@ -114,7 +114,8 @@ enum class PlaybackSourceType(val key: String) {
     PLAYLIST("playlist"),
     SMART_PLAYLIST("smart_playlist"),
     FOLDER("folder"),
-    SEARCH("search");
+    SEARCH("search"),
+    HIDDEN_TRACKS("hidden_tracks");
 
     companion object {
         fun fromKey(key: String?): PlaybackSourceType =
