@@ -48,7 +48,11 @@ fun FoldersScreen(
         TopAppBar(
             title = {
                 Column {
-                    Text(strings.tabFolders, style = MaterialTheme.typography.headlineMedium)
+                    Text(
+                        text = strings.tabFolders,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                     Text(
                         text = strings.foldersCount(folders.size),
                         style = MaterialTheme.typography.bodySmall,
@@ -58,7 +62,11 @@ fun FoldersScreen(
             },
             actions = {
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Rounded.Settings, contentDescription = strings.settings)
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = strings.settings,
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -100,6 +108,7 @@ fun FoldersScreen(
                             Text(
                                 text = bidiSafeText(folder.displayName),
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -116,7 +125,7 @@ fun FoldersScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                         ) {
                             Text(
                                 text = strings.tracksCount(folder.trackCount),
