@@ -83,7 +83,6 @@ class PlaybackController(
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
-    // جریان مجزای زمان پخش تا هر ۲۵۰ میلی‌ثانیه کل صفحه و لیست آهنگ‌ها Recompose نشوند!
     private val _playbackPositionMs = MutableStateFlow(0L)
     val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
 
@@ -104,11 +103,24 @@ class PlaybackController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && sleepTimerJob == null) {
+                controller?.let { p -> if (p.volume < 0.99f) p.volume = 1.0f }
+            }
             _uiState.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
                 startPositionTicker()
             } else {
                 persistCurrentPositionAsync()
+            }
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                sleepTimerJob == null
+            ) {
+                controller?.let { p ->
+                    if (p.isPlaying && p.volume < 0.99f) p.volume = 1.0f
+                }
             }
         }
 
@@ -144,8 +156,17 @@ class PlaybackController(
             }
 
             val newIndex = player.currentMediaItemIndex
-            val queue = shuffleEngine.getQueue()
-            val newTrack = queue.getOrNull(newIndex)
+            var queue = shuffleEngine.getQueue()
+            var newTrack = queue.getOrNull(newIndex)
+
+            // اگر سرویس در پس‌زمینه صف را تغییر داده باشد، UI را با آن همگام کن
+            val liveMediaId = mediaItem?.mediaId?.toLongOrNull()
+            if (liveMediaId != null && newTrack?.id != liveMediaId) {
+                scope.launch(Dispatchers.Main) {
+                    syncUiFromLiveController(player)
+                }
+                return
+            }
 
             resetPlayQualification(newTrack?.id ?: -1L)
             _playbackPositionMs.value = 0L
@@ -234,7 +255,19 @@ class PlaybackController(
             val isNowPlaying = existing.isPlaying
             val currentPos = existing.currentPosition.coerceAtLeast(0L)
             _playbackPositionMs.value = currentPos
-            if (isNowPlaying != _uiState.value.isPlaying) {
+
+            val liveId = existing.currentMediaItem?.mediaId?.toLongOrNull()
+            val needsQueueSync = existing.mediaItemCount > 0 && (
+                _uiState.value.queue.isEmpty() ||
+                    existing.mediaItemCount != _uiState.value.queue.size ||
+                    (liveId != null && liveId != _uiState.value.currentTrack?.id)
+                )
+
+            if (needsQueueSync) {
+                scope.launch(Dispatchers.Main) {
+                    syncUiFromLiveController(existing)
+                }
+            } else if (isNowPlaying != _uiState.value.isPlaying) {
                 _uiState.update { it.copy(isPlaying = isNowPlaying) }
             }
             if (isNowPlaying) startPositionTicker()
@@ -243,6 +276,52 @@ class PlaybackController(
         controller = null
         hasRestoredSession = false
         connectToService()
+    }
+
+    private suspend fun syncUiFromLiveController(player: MediaController) {
+        if (player.mediaItemCount == 0) return
+        val allTracks = musicRepository.tracks.value
+        val hiddenTracks = musicRepository.hiddenTracks.value
+        val byId = HashMap<Long, Track>(allTracks.size + hiddenTracks.size)
+        for (t in allTracks) byId[t.id] = t
+        for (t in hiddenTracks) byId[t.id] = t
+
+        val activeList = buildList {
+            for (i in 0 until player.mediaItemCount) {
+                val id = player.getMediaItemAt(i).mediaId.toLongOrNull()
+                val t = id?.let { byId[it] }
+                if (t != null) add(t)
+            }
+        }
+        if (activeList.isEmpty()) return
+
+        val saved = settingsRepository.getPersistedPlaybackState()
+        val activeIdx = player.currentMediaItemIndex.coerceIn(0, activeList.lastIndex)
+        val (queue, _) = shuffleEngine.buildQueue(
+            sourceTracks = activeList,
+            startIndex = activeIdx,
+            enableShuffle = false
+        )
+        val activeTrack = queue.getOrNull(activeIdx)
+        val source = PlaybackSource(saved.sourceType, saved.sourceId, saved.sourceTitle)
+        val currentPos = player.currentPosition.coerceAtLeast(0L)
+        _playbackPositionMs.value = currentPos
+        resetPlayQualification(activeTrack?.id ?: -1L)
+        _uiState.update {
+            it.copy(
+                queue = queue,
+                currentIndex = activeIdx,
+                currentTrack = activeTrack,
+                isPlaying = player.isPlaying,
+                positionMs = currentPos,
+                durationMs = player.duration.takeIf { d -> d > 0L } ?: (activeTrack?.durationMs ?: 0L),
+                shuffleEnabled = saved.shuffleEnabled,
+                repeatMode = saved.repeatMode,
+                playbackContext = PlaybackContext.NORMAL,
+                playbackSource = source,
+                playbackSpeed = player.playbackParameters.speed
+            )
+        }
     }
 
     private fun connectToService() {
@@ -369,46 +448,7 @@ class PlaybackController(
 
         if (player.mediaItemCount > 0) {
             hasRestoredSession = true
-            val byId = allTracks.associateBy { it.id }
-            val activeList = buildList {
-                for (i in 0 until player.mediaItemCount) {
-                    val id = player.getMediaItemAt(i).mediaId.toLongOrNull()
-                    val t = id?.let { byId[it] }
-                    if (t != null) add(t)
-                }
-            }
-            if (activeList.isNotEmpty()) {
-                val activeIdx = player.currentMediaItemIndex.coerceIn(0, activeList.lastIndex)
-                val (queue, _) = shuffleEngine.buildQueue(
-                    sourceTracks = activeList,
-                    startIndex = activeIdx,
-                    enableShuffle = false
-                )
-                val activeTrack = queue.getOrNull(activeIdx)
-                val source = PlaybackSource(
-                    type = saved.sourceType,
-                    sourceId = saved.sourceId,
-                    sourceTitle = saved.sourceTitle
-                )
-                val currentPos = player.currentPosition.coerceAtLeast(0L)
-                _playbackPositionMs.value = currentPos
-                resetPlayQualification(activeTrack?.id ?: -1L)
-                _uiState.update {
-                    it.copy(
-                        queue = queue,
-                        currentIndex = activeIdx,
-                        currentTrack = activeTrack,
-                        isPlaying = player.isPlaying,
-                        positionMs = currentPos,
-                        durationMs = player.duration.takeIf { d -> d > 0L } ?: (activeTrack?.durationMs ?: 0L),
-                        shuffleEnabled = saved.shuffleEnabled,
-                        repeatMode = saved.repeatMode,
-                        playbackContext = PlaybackContext.NORMAL,
-                        playbackSource = source,
-                        playbackSpeed = player.playbackParameters.speed
-                    )
-                }
-            }
+            syncUiFromLiveController(player)
             return
         }
 
@@ -452,6 +492,7 @@ class PlaybackController(
 
         isInternalQueueMutation = true
         try {
+            player.volume = 1.0f
             player.setMediaItems(mediaItems, activeIndex, safePosition)
             player.playWhenReady = false
             applyNormalPlayerRepeatMode(player)
@@ -915,6 +956,7 @@ class PlaybackController(
 
         isInternalQueueMutation = true
         try {
+            player.volume = 1.0f
             player.setMediaItems(mediaItems, activeIndex, 0L)
             applyNormalPlayerRepeatMode(player)
             player.prepare()
@@ -1072,6 +1114,7 @@ class PlaybackController(
 
         isInternalQueueMutation = true
         try {
+            player.volume = 1.0f
             player.setMediaItems(mediaItems, 0, 0L)
             applyNormalPlayerRepeatMode(player)
             player.prepare()
@@ -1127,7 +1170,6 @@ class PlaybackController(
                         ?: _uiState.value.currentTrack?.durationMs
                         ?: 0L
 
-                    // فقط جریان زمان آپدیت می‌شود (بدون Recompose کردن کل لیست و MainShell!)
                     _playbackPositionMs.value = pos
                     if (dur != _uiState.value.durationMs && dur > 0L) {
                         _uiState.update { it.copy(durationMs = dur) }
@@ -1174,6 +1216,17 @@ class PlaybackController(
         val track = state.currentTrack ?: return
         val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
         val qIdx = state.currentIndex.coerceAtLeast(0)
+
+        // ذخیره همگام فوری برای دسترسی زیر ۵ میلی‌ثانیه سرویس هنگام بیدار شدن از نوتیفیکیشن
+        settingsRepository.mirrorPlaybackSessionSync(
+            trackId = track.id,
+            positionMs = pos,
+            source = state.playbackSource,
+            shuffleEnabled = state.shuffleEnabled,
+            repeatMode = userRepeatMode,
+            queueIndex = qIdx
+        )
+
         scope.launch(Dispatchers.IO) {
             settingsRepository.savePlaybackSession(
                 trackId = track.id,
