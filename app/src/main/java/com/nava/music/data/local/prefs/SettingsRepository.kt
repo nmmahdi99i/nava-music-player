@@ -37,7 +37,7 @@ class SettingsRepository(context: Context) {
     private val appContext = context.applicationContext
     private val dataStore: DataStore<Preferences> = appContext.navaDataStore
 
-    // کش سبک و همگام برای فریم صفر تا برنامه مستقیم با تم و زبان درست باز شود
+    // کش همگام و فوق‌سریع برای تم، زبان، رکورد کوییز و بیدار شدن فوری سرویس از نوتیفیکیشن
     private val bootPrefs = appContext.getSharedPreferences("nava_boot_prefs", Context.MODE_PRIVATE)
 
     private val _quizHighScore = MutableStateFlow(bootPrefs.getInt("quiz_high_score", 0))
@@ -90,6 +90,39 @@ class SettingsRepository(context: Context) {
         return AppSettings(themeMode = theme, language = lang)
     }
 
+    fun getPersistedPlaybackStateSync(): PersistedPlaybackState {
+        return PersistedPlaybackState(
+            lastTrackId = bootPrefs.getLong("pb_last_track_id", -1L),
+            lastPositionMs = bootPrefs.getLong("pb_last_position_ms", 0L),
+            lastQueueIndex = bootPrefs.getInt("pb_last_queue_index", 0),
+            sourceType = PlaybackSourceType.fromKey(bootPrefs.getString("pb_last_source_type", null)),
+            sourceId = bootPrefs.getString("pb_last_source_id", null) ?: "",
+            sourceTitle = bootPrefs.getString("pb_last_source_title", null) ?: "",
+            shuffleEnabled = bootPrefs.getBoolean("pb_last_shuffle_enabled", false),
+            repeatMode = RepeatModeState.fromCode(bootPrefs.getInt("pb_last_repeat_mode", 0))
+        )
+    }
+
+    fun mirrorPlaybackSessionSync(
+        trackId: Long,
+        positionMs: Long,
+        source: PlaybackSource,
+        shuffleEnabled: Boolean,
+        repeatMode: RepeatModeState,
+        queueIndex: Int = 0
+    ) {
+        bootPrefs.edit()
+            .putLong("pb_last_track_id", trackId)
+            .putLong("pb_last_position_ms", positionMs.coerceAtLeast(0L))
+            .putInt("pb_last_queue_index", queueIndex.coerceAtLeast(0))
+            .putString("pb_last_source_type", source.type.key)
+            .putString("pb_last_source_id", source.sourceId)
+            .putString("pb_last_source_title", source.sourceTitle)
+            .putBoolean("pb_last_shuffle_enabled", shuffleEnabled)
+            .putInt("pb_last_repeat_mode", repeatMode.code)
+            .apply()
+    }
+
     private fun mirrorBootPrefs(theme: ThemeMode? = null, language: AppLanguage? = null) {
         val editor = bootPrefs.edit()
         if (theme != null) editor.putString("theme_mode", theme.key)
@@ -126,7 +159,7 @@ class SettingsRepository(context: Context) {
     }
 
     val persistedPlaybackStateFlow: Flow<PersistedPlaybackState> = safePreferences.map { prefs ->
-        PersistedPlaybackState(
+        val state = PersistedPlaybackState(
             lastTrackId = prefs[Keys.LAST_TRACK_ID] ?: -1L,
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
             lastQueueIndex = prefs[Keys.LAST_QUEUE_INDEX] ?: 0,
@@ -136,12 +169,26 @@ class SettingsRepository(context: Context) {
             shuffleEnabled = prefs[Keys.LAST_SHUFFLE_ENABLED] ?: false,
             repeatMode = RepeatModeState.fromCode(prefs[Keys.LAST_REPEAT_MODE] ?: 0)
         )
+        if (state.lastTrackId != -1L && bootPrefs.getLong("pb_last_track_id", -1L) == -1L) {
+            mirrorPlaybackSessionSync(
+                trackId = state.lastTrackId,
+                positionMs = state.lastPositionMs,
+                source = PlaybackSource(state.sourceType, state.sourceId, state.sourceTitle),
+                shuffleEnabled = state.shuffleEnabled,
+                repeatMode = state.repeatMode,
+                queueIndex = state.lastQueueIndex
+            )
+        }
+        state
     }
 
     suspend fun getCurrentSettings(): AppSettings = settingsFlow.first()
 
-    suspend fun getPersistedPlaybackState(): PersistedPlaybackState =
-        persistedPlaybackStateFlow.first()
+    suspend fun getPersistedPlaybackState(): PersistedPlaybackState {
+        val syncState = getPersistedPlaybackStateSync()
+        if (syncState.lastTrackId != -1L) return syncState
+        return persistedPlaybackStateFlow.first()
+    }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         mirrorBootPrefs(theme = mode)
@@ -197,6 +244,14 @@ class SettingsRepository(context: Context) {
         repeatMode: RepeatModeState,
         queueIndex: Int = 0
     ) {
+        mirrorPlaybackSessionSync(
+            trackId = trackId,
+            positionMs = positionMs,
+            source = source,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode,
+            queueIndex = queueIndex
+        )
         dataStore.edit { prefs ->
             prefs[Keys.LAST_TRACK_ID] = trackId
             prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
@@ -210,8 +265,10 @@ class SettingsRepository(context: Context) {
     }
 
     suspend fun savePlaybackPositionOnly(positionMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        bootPrefs.edit().putLong("pb_last_position_ms", safePos).apply()
         dataStore.edit { prefs ->
-            prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
+            prefs[Keys.LAST_POSITION_MS] = safePos
         }
     }
 
