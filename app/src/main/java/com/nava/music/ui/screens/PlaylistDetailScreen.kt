@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,6 +45,7 @@ import com.nava.music.domain.model.PlaybackSource
 import com.nava.music.domain.model.PlaybackSourceType
 import com.nava.music.domain.model.PlaybackUiState
 import com.nava.music.ui.components.TrackRow
+import com.nava.music.ui.components.shareTrackFile
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
 import com.nava.music.ui.viewmodel.DetailDestination
@@ -61,6 +63,7 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val listState = rememberLazyListState()
 
@@ -240,6 +243,14 @@ fun PlaylistDetailScreen(
                         onToggleFavorite = { viewModel.toggleFavorite(track.id) },
                         onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
                         onEditMetadata = { viewModel.openMetadataEditor(track) },
+                        onShareTrack = {
+                            shareTrackFile(
+                                context = context,
+                                track = track,
+                                chooserTitle = strings.shareTrackChooserTitle,
+                                onError = { viewModel.emitMessage(strings.shareTrackFailed) }
+                            )
+                        },
                         onRemoveFromPlaylist = removeCallback,
                         onHideTrack = if (destination !is DetailDestination.HiddenTracks) {
                             { viewModel.hideTrack(track) }
