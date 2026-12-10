@@ -37,8 +37,16 @@ class SettingsRepository(context: Context) {
     private val appContext = context.applicationContext
     private val dataStore: DataStore<Preferences> = appContext.navaDataStore
 
-    // کش همگام و فوق‌سریع برای تم، زبان، رکورد کوییز و بیدار شدن فوری سرویس از نوتیفیکیشن
+    // کش همگام و فوق‌سریع برای تم، زبان، راهنمای اولین ورود، رکورد کوییز و بیدار شدن فوری سرویس
     private val bootPrefs = appContext.getSharedPreferences("nava_boot_prefs", Context.MODE_PRIVATE)
+
+    private val _onboardingCompleted = MutableStateFlow(bootPrefs.getBoolean("onboarding_completed", false))
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        bootPrefs.edit().putBoolean("onboarding_completed", completed).apply()
+        _onboardingCompleted.value = completed
+    }
 
     private val _quizHighScore = MutableStateFlow(bootPrefs.getInt("quiz_high_score", 0))
     val quizHighScore: StateFlow<Int> = _quizHighScore.asStateFlow()
