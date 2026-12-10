@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -104,6 +106,7 @@ import com.nava.music.domain.model.Track
 import com.nava.music.ui.components.AnimatedEqualizer
 import com.nava.music.ui.components.EqualizerSheet
 import com.nava.music.ui.components.TrackArtworkImage
+import com.nava.music.ui.components.shareTrackFile
 import com.nava.music.ui.theme.AppStrings
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.bidiSafeText
@@ -121,6 +124,7 @@ fun NowPlayingSheet(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
+    val context = LocalContext.current
 
     val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val eqState by viewModel.equalizerState.collectAsStateWithLifecycle()
@@ -164,7 +168,7 @@ fun NowPlayingSheet(
                     settledPage != latestCurrentIndex &&
                     settledPage in 0 until latestQueueSize
                 ) {
-                    viewModel.skipToQueueIndex(settledPage)
+                    viewModel.skipToQueueIndex(settledPage, preservePauseState = true)
                 }
             }
     }
@@ -298,6 +302,21 @@ fun NowPlayingSheet(
                                     viewModel.openMetadataEditor(currentTrack)
                                 }
                             )
+                            DropdownMenuItem(
+                                text = { Text(strings.shareTrack) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Share, contentDescription = null)
+                                },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    shareTrackFile(
+                                        context = context,
+                                        track = currentTrack,
+                                        chooserTitle = strings.shareTrackChooserTitle,
+                                        onError = { viewModel.emitMessage(strings.shareTrackFailed) }
+                                    )
+                                }
+                            )
                         }
                     }
                 }
@@ -414,7 +433,25 @@ fun NowPlayingSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = {
+                        shareTrackFile(
+                            context = context,
+                            track = currentTrack,
+                            chooserTitle = strings.shareTrackChooserTitle,
+                            onError = { viewModel.emitMessage(strings.shareTrackFailed) }
+                        )
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = strings.shareTrack,
+                        tint = palette.contentSecondary,
+                        modifier = Modifier.size(23.dp)
+                    )
+                }
 
                 IconButton(onClick = { viewModel.toggleFavorite(currentTrack.id) }) {
                     Icon(
