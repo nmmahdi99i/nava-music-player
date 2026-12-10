@@ -101,6 +101,10 @@ class PlaybackController(
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
 
+    private fun shouldPreservePlaying(player: Player): Boolean {
+        return player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && sleepTimerJob == null) {
@@ -149,17 +153,17 @@ class PlaybackController(
                 state.queue.size == 1 &&
                 !state.hasPlayNextPendingInIsolation
             ) {
+                val keepPlaying = shouldPreservePlaying(player)
                 scope.launch(Dispatchers.Main) {
-                    exitSearchIsolationAndPlayNext()
+                    exitSearchIsolationAndPlayNext(autoPlay = keepPlaying)
                 }
                 return
             }
 
             val newIndex = player.currentMediaItemIndex
-            var queue = shuffleEngine.getQueue()
-            var newTrack = queue.getOrNull(newIndex)
+            val queue = shuffleEngine.getQueue()
+            val newTrack = queue.getOrNull(newIndex)
 
-            // اگر سرویس در پس‌زمینه صف را تغییر داده باشد، UI را با آن همگام کن
             val liveMediaId = mediaItem?.mediaId?.toLongOrNull()
             if (liveMediaId != null && newTrack?.id != liveMediaId) {
                 scope.launch(Dispatchers.Main) {
@@ -228,7 +232,7 @@ class PlaybackController(
                     ) {
                         val lastId = state.currentTrack?.id ?: -1L
                         scope.launch(Dispatchers.Main) {
-                            reshuffleAndRestartCycle(lastId)
+                            reshuffleAndRestartCycle(lastId, autoPlay = true)
                         }
                     } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED &&
                         currentSettings.searchPlaybackMode == SearchPlaybackMode.STOP_AFTER_TRACK
@@ -909,26 +913,41 @@ class PlaybackController(
             val player = controller ?: return@launch
             val state = _uiState.value
             if (state.queue.isEmpty()) return@launch
+            val keepPlaying = shouldPreservePlaying(player)
 
             if (state.currentIndex + 1 < state.queue.size) {
                 player.seekToDefaultPosition(state.currentIndex + 1)
-                if (!player.isPlaying) player.play()
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                if (keepPlaying) {
+                    if (!player.isPlaying) player.play()
+                } else {
+                    player.pause()
+                }
             } else if (state.playbackContext == PlaybackContext.SEARCH_ISOLATED ||
                 (state.queue.size == 1 && musicRepository.tracks.value.size > 1)
             ) {
-                exitSearchIsolationAndPlayNext()
+                exitSearchIsolationAndPlayNext(autoPlay = keepPlaying)
             } else if (userRepeatMode == RepeatModeState.ALL) {
                 if (state.shuffleEnabled && state.queue.size > 1) {
-                    reshuffleAndRestartCycle(state.currentTrack?.id ?: -1L)
+                    reshuffleAndRestartCycle(state.currentTrack?.id ?: -1L, autoPlay = keepPlaying)
                 } else {
                     player.seekToDefaultPosition(0)
-                    if (!player.isPlaying) player.play()
+                    if (player.playbackState == Player.STATE_IDLE) {
+                        player.prepare()
+                    }
+                    if (keepPlaying) {
+                        if (!player.isPlaying) player.play()
+                    } else {
+                        player.pause()
+                    }
                 }
             }
         }
     }
 
-    private suspend fun exitSearchIsolationAndPlayNext() {
+    private suspend fun exitSearchIsolationAndPlayNext(autoPlay: Boolean = true) {
         val player = controller ?: return
         val state = _uiState.value
         val currentTrack = state.currentTrack ?: return
@@ -958,9 +977,10 @@ class PlaybackController(
         try {
             player.volume = 1.0f
             player.setMediaItems(mediaItems, activeIndex, 0L)
+            player.playWhenReady = autoPlay
             applyNormalPlayerRepeatMode(player)
             player.prepare()
-            player.play()
+            if (autoPlay) player.play() else player.pause()
         } finally {
             isInternalQueueMutation = false
         }
@@ -973,7 +993,7 @@ class PlaybackController(
                 queue = queue,
                 currentIndex = activeIndex,
                 currentTrack = activeTrack,
-                isPlaying = true,
+                isPlaying = autoPlay,
                 positionMs = 0L,
                 durationMs = activeTrack?.durationMs ?: 0L,
                 repeatMode = userRepeatMode,
@@ -991,18 +1011,33 @@ class PlaybackController(
             val player = controller ?: return@launch
             val state = _uiState.value
             if (state.queue.isEmpty()) return@launch
+            val keepPlaying = shouldPreservePlaying(player)
 
             if (player.currentPosition > 3_000L) {
                 player.seekTo(0L)
                 _playbackPositionMs.value = 0L
             } else if (state.currentIndex > 0) {
                 player.seekToDefaultPosition(state.currentIndex - 1)
-                if (!player.isPlaying) player.play()
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                if (keepPlaying) {
+                    if (!player.isPlaying) player.play()
+                } else {
+                    player.pause()
+                }
             } else if (state.playbackContext == PlaybackContext.NORMAL &&
                 userRepeatMode == RepeatModeState.ALL
             ) {
                 player.seekToDefaultPosition(state.queue.lastIndex)
-                if (!player.isPlaying) player.play()
+                if (player.playbackState == Player.STATE_IDLE) {
+                    player.prepare()
+                }
+                if (keepPlaying) {
+                    if (!player.isPlaying) player.play()
+                } else {
+                    player.pause()
+                }
             } else {
                 player.seekTo(0L)
                 _playbackPositionMs.value = 0L
@@ -1010,14 +1045,20 @@ class PlaybackController(
         }
     }
 
-    fun skipToQueueIndex(index: Int) {
+    fun skipToQueueIndex(index: Int, preservePauseState: Boolean = false) {
         scope.launch(Dispatchers.Main) {
             val player = controller ?: return@launch
             val state = _uiState.value
             if (index !in state.queue.indices || index == state.currentIndex) return@launch
+            val keepPlaying = if (preservePauseState) shouldPreservePlaying(player) else true
             player.seekToDefaultPosition(index)
-            if (!player.isPlaying) {
-                player.play()
+            if (player.playbackState == Player.STATE_IDLE) {
+                player.prepare()
+            }
+            if (keepPlaying) {
+                if (!player.isPlaying) player.play()
+            } else {
+                player.pause()
             }
         }
     }
@@ -1105,7 +1146,7 @@ class PlaybackController(
         }
     }
 
-    private suspend fun reshuffleAndRestartCycle(lastPlayedTrackId: Long) {
+    private suspend fun reshuffleAndRestartCycle(lastPlayedTrackId: Long, autoPlay: Boolean = true) {
         val player = controller ?: return
         val newCycle = shuffleEngine.reshuffleForNewCycle(lastPlayedTrackId)
         if (newCycle.isEmpty()) return
@@ -1116,9 +1157,10 @@ class PlaybackController(
         try {
             player.volume = 1.0f
             player.setMediaItems(mediaItems, 0, 0L)
+            player.playWhenReady = autoPlay
             applyNormalPlayerRepeatMode(player)
             player.prepare()
-            player.play()
+            if (autoPlay) player.play() else player.pause()
         } finally {
             isInternalQueueMutation = false
         }
@@ -1130,7 +1172,7 @@ class PlaybackController(
                 queue = newCycle,
                 currentIndex = 0,
                 currentTrack = firstTrack,
-                isPlaying = true,
+                isPlaying = autoPlay,
                 positionMs = 0L,
                 durationMs = firstTrack.durationMs
             )
