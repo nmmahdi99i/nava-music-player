@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nava.music.ui.screens.MainShell
+import com.nava.music.ui.screens.OnboardingScreen
 import com.nava.music.ui.screens.PermissionScreen
 import com.nava.music.ui.screens.hasRequiredAudioPermission
 import com.nava.music.ui.theme.NavaTheme
@@ -33,6 +34,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by mainViewModel.settings.collectAsStateWithLifecycle()
+            val onboardingCompleted by mainViewModel.onboardingCompleted.collectAsStateWithLifecycle()
+            val isGuideReplayOpen by mainViewModel.isGuideReplayOpen.collectAsStateWithLifecycle()
+
             var hasPermission by remember {
                 mutableStateOf(hasRequiredAudioPermission(this@MainActivity))
             }
@@ -62,15 +66,37 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 language = settings.language
             ) {
-                if (hasPermission) {
-                    MainShell(viewModel = mainViewModel)
-                } else {
-                    PermissionScreen(
-                        onPermissionGranted = {
-                            hasPermission = true
-                            mainViewModel.refreshLibrary()
-                        }
-                    )
+                when {
+                    !onboardingCompleted -> {
+                        OnboardingScreen(
+                            currentLanguage = settings.language,
+                            isReplayMode = false,
+                            onSelectLanguage = { mainViewModel.setLanguage(it) },
+                            onFinish = { mainViewModel.completeOnboarding() }
+                        )
+                    }
+
+                    isGuideReplayOpen -> {
+                        OnboardingScreen(
+                            currentLanguage = settings.language,
+                            isReplayMode = true,
+                            onSelectLanguage = { mainViewModel.setLanguage(it) },
+                            onFinish = { mainViewModel.closeAppGuide() }
+                        )
+                    }
+
+                    hasPermission -> {
+                        MainShell(viewModel = mainViewModel)
+                    }
+
+                    else -> {
+                        PermissionScreen(
+                            onPermissionGranted = {
+                                hasPermission = true
+                                mainViewModel.refreshLibrary()
+                            }
+                        )
+                    }
                 }
             }
         }
