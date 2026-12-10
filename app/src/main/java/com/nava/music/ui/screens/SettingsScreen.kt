@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -534,6 +535,21 @@ fun SettingsScreen(
                     onClick = {
                         importBackupLauncher.launch(arrayOf("application/json", "*/*"))
                     }
+                )
+            }
+
+            // ==================== App Guide ====================
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navaGlassCard(shape = RoundedCornerShape(22.dp))
+                    .padding(vertical = 6.dp)
+            ) {
+                SettingsActionRow(
+                    icon = Icons.AutoMirrored.Rounded.MenuBook,
+                    title = strings.openAppGuideTitle,
+                    subtitle = strings.openAppGuideSubtitle,
+                    onClick = { viewModel.openAppGuide() }
                 )
             }
         }
