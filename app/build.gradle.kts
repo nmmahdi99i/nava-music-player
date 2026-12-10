@@ -13,7 +13,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.nava.music"
+        applicationId = "com.naava.musix"
         minSdk = 26
         targetSdk = 35
         versionCode = 4
