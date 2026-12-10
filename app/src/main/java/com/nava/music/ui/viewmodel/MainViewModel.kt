@@ -82,6 +82,7 @@ class MainViewModel(
     val hasCompletedInitialLoad: StateFlow<Boolean> = musicRepository.hasCompletedInitialLoad
     val favoriteTracks: StateFlow<List<Track>> = musicRepository.favoriteTracks
     val hiddenTracks: StateFlow<List<Track>> = musicRepository.hiddenTracks
+    val onboardingCompleted: StateFlow<Boolean> = settingsRepository.onboardingCompleted
     val quizHighScore: StateFlow<Int> = settingsRepository.quizHighScore
     val quizBestStreak: StateFlow<Int> = settingsRepository.quizBestStreak
     val userPlaylists: StateFlow<List<UserPlaylist>> = musicRepository.userPlaylists
@@ -90,6 +91,9 @@ class MainViewModel(
     val playbackState: StateFlow<PlaybackUiState> = playbackController.uiState
     val playbackPositionMs: StateFlow<Long> = playbackController.playbackPositionMs
     val equalizerState: StateFlow<EqualizerUiState> = audioEffectsManager.state
+
+    private val _isGuideReplayOpen = MutableStateFlow(false)
+    val isGuideReplayOpen: StateFlow<Boolean> = _isGuideReplayOpen.asStateFlow()
 
     private val _activeTab = MutableStateFlow(BottomNavTab.TRACKS)
     val activeTab: StateFlow<BottomNavTab> = _activeTab.asStateFlow()
@@ -154,6 +158,22 @@ class MainViewModel(
 
     fun emitMessage(message: String) {
         _snackbarEvents.tryEmit(message)
+    }
+
+    // ==================== Onboarding & Guide ====================
+
+    fun completeOnboarding() {
+        settingsRepository.setOnboardingCompleted(true)
+        _isGuideReplayOpen.value = false
+    }
+
+    fun openAppGuide() {
+        _isNowPlayingOpen.value = false
+        _isGuideReplayOpen.value = true
+    }
+
+    fun closeAppGuide() {
+        _isGuideReplayOpen.value = false
     }
 
     // ==================== Navigation ====================
@@ -512,7 +532,8 @@ class MainViewModel(
     fun seekTo(positionMs: Long) = playbackController.seekTo(positionMs)
     fun skipToNext() = playbackController.skipToNext()
     fun skipToPrevious() = playbackController.skipToPrevious()
-    fun skipToQueueIndex(index: Int) = playbackController.skipToQueueIndex(index)
+    fun skipToQueueIndex(index: Int, preservePauseState: Boolean = false) =
+        playbackController.skipToQueueIndex(index, preservePauseState)
     fun toggleShuffle() = playbackController.toggleShuffle()
     fun cycleRepeatMode() = playbackController.cycleRepeatMode()
     fun setPlaybackSpeed(speed: Float) = playbackController.setPlaybackSpeed(speed)
