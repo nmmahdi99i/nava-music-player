@@ -223,7 +223,38 @@ data class AppStrings(
     val quizPlayAgain: String,
     val quizChangeSource: String,
     val quizRoundTracks: String,
-    val quizHideTrackShort: String
+    val quizHideTrackShort: String,
+    // Share Track
+    val shareTrack: String,
+    val shareTrackChooserTitle: String,
+    val shareTrackFailed: String,
+    // App Guide Replay (Settings)
+    val openAppGuideTitle: String,
+    val openAppGuideSubtitle: String,
+    // Onboarding & Full App Guide
+    val onboardingWelcomeTitle: String,
+    val onboardingWelcomeSubtitle: String,
+    val onboardingChooseLanguage: String,
+    val onboardingSkip: String,
+    val onboardingNext: String,
+    val onboardingBack: String,
+    val onboardingGetStarted: String,
+    val onboardingFinishGuide: String,
+    val onboardingGuide1Title: String,
+    val onboardingGuide1Subtitle: String,
+    val onboardingGuide1Bullets: List<String>,
+    val onboardingGuide2Title: String,
+    val onboardingGuide2Subtitle: String,
+    val onboardingGuide2Bullets: List<String>,
+    val onboardingGuide3Title: String,
+    val onboardingGuide3Subtitle: String,
+    val onboardingGuide3Bullets: List<String>,
+    val onboardingGuide4Title: String,
+    val onboardingGuide4Subtitle: String,
+    val onboardingGuide4Bullets: List<String>,
+    val onboardingGuide5Title: String,
+    val onboardingGuide5Subtitle: String,
+    val onboardingGuide5Bullets: List<String>
 ) {
     fun smartPlaylistTitle(type: SmartPlaylistType): String = when (type) {
         SmartPlaylistType.MOST_PLAYED -> smartMostPlayed
@@ -438,7 +469,60 @@ val PersianStrings = AppStrings(
     quizPlayAgain = "بازی مجدد",
     quizChangeSource = "تغییر منبع",
     quizRoundTracks = "آهنگ‌های این دست",
-    quizHideTrackShort = "مخفی کن"
+    quizHideTrackShort = "مخفی کن",
+    shareTrack = "اشتراک‌گذاری آهنگ",
+    shareTrackChooserTitle = "ارسال فایل صوتی با...",
+    shareTrackFailed = "امکان اشتراک‌گذاری این فایل صوتی وجود ندارد.",
+    openAppGuideTitle = "راهنمای کامل امکانات نوا",
+    openAppGuideSubtitle = "مشاهده مجدد معرفی بخش‌ها و ترفندهای کاربردی برنامه",
+    onboardingWelcomeTitle = "به «نوا» خوش آمدید",
+    onboardingWelcomeSubtitle = "پلیر آفلاین و مدرن برای موسیقی‌های گوشی شما — اول زبان برنامه را انتخاب کنید.",
+    onboardingChooseLanguage = "انتخاب زبان / Choose Language",
+    onboardingSkip = "رد شدن",
+    onboardingNext = "بعدی",
+    onboardingBack = "قبلی",
+    onboardingGetStarted = "ورود به نوا",
+    onboardingFinishGuide = "بستن راهنما",
+    onboardingGuide1Title = "لیست آهنگ‌ها، جستجو و ژست‌ها",
+    onboardingGuide1Subtitle = "مدیریت سریع و هوشمند کل آرشیو موسیقی",
+    onboardingGuide1Bullets = listOf(
+        "کشیدن هر آهنگ به سمت راست: افزودن فوری به نوبت «پخش بعدی».",
+        "نگه داشتن انگشت روی آهنگ: انتخاب چندتایی برای افزودن به پلی‌لیست، مخفی‌سازی یا حذف گروهی.",
+        "منوی سه‌نقطه هر آهنگ: اشتراک‌گذاری فایل، ویرایش نام و کاور، علاقه‌مندی و مخفی‌سازی.",
+        "جستجوی هوشمند: قابلیت تکرار خودکار یا توقف بعد از اتمام همان آهنگ سرچ‌شده.",
+        "مرتب‌سازی دلخواه، اسکرول سریع کناری و کشیدن به پایین برای بروزرسانی."
+    ),
+    onboardingGuide2Title = "صفحه پخش حرفه‌ای و کنترل‌ها",
+    onboardingGuide2Subtitle = "طراحی رنگ‌پذیر از کاور آهنگ همراه با ابزارهای صوتی کامل",
+    onboardingGuide2Bullets = listOf(
+        "کشیدن کاور به چپ و راست برای جابه‌جایی سریع بین آهنگ‌ها (در حالت مکث بدون پخش خودکار).",
+        "دکمه‌های مستقیم اشتراک‌گذاری، علاقه‌مندی، پیدا کردن جای آهنگ در لیست و ویرایش تگ‌ها.",
+        "نوار ابزار پایین: متن آهنگ (Lyrics)، اکولایزر ۵ بانده و تقویت باس، تایمر خواب، سرعت پخش و صف پخش.",
+        "کشیدن مینی‌پلیر به بالا یا پایین برای باز و بسته کردن نرم صفحه پخش."
+    ),
+    onboardingGuide3Title = "پلی‌لیست‌ها، پوشه‌ها و آهنگ‌های مخفی",
+    onboardingGuide3Subtitle = "نظم‌دهی کامل بدون محدودیت و بدون حذف فایل‌ها",
+    onboardingGuide3Bullets = listOf(
+        "پلی‌لیست‌های هوشمند خودکار: پراستفاده‌ترین‌ها، تازه اضافه‌شده‌ها، اخیراً پخش‌شده‌ها و فراموش‌شده‌ها.",
+        "بخش علاقه‌مندی‌ها و امکان ساخت، تغییر نام و مدیریت بی‌نهایت پلی‌لیست شخصی.",
+        "بخش «آهنگ‌های مخفی»: مخفی کردن آهنگ‌ها از لیست اصلی بدون پاک شدن از حافظه گوشی.",
+        "تب پوشه‌ها برای مرور مستقیم موسیقی‌ها بر اساس پوشه‌های حافظه گوشی."
+    ),
+    onboardingGuide4Title = "چالش حدس آهنگ (موزیک کوییز)",
+    onboardingGuide4Subtitle = "بازی آفلاین و هیجان‌انگیز با آهنگ‌های خودتان!",
+    onboardingGuide4Bullets = listOf(
+        "حالت بقا با ۳ جان: بخش رندوم از وسط آهنگ‌ها با تشخیص خودکار سکوت پخش می‌شود.",
+        "امکان انتخاب منبع مسابقه از کل آهنگ‌ها، علاقه‌مندی‌ها، پلی‌لیست‌ها یا پوشه‌ها.",
+        "ثبت رکورد امتیاز و بیشترین رگبار حدس درست به همراه نمایش لیست آهنگ‌های هر دست."
+    ),
+    onboardingGuide5Title = "تنظیمات، بکاپ و پخش پس‌زمینه",
+    onboardingGuide5Subtitle = "شخصی‌سازی کامل و عملکرد پایدار در نوتیفیکیشن و خودرو",
+    onboardingGuide5Bullets = listOf(
+        "۴ تم مختلف: تاریک شیشه‌ای، تمام‌مشکی AMOLED، روشن شیشه‌ای و هماهنگ با سیستم.",
+        "فیلتر پوشه‌ها (لیست سیاه/سفید) و مخفی کردن فایل‌های صوتی کوتاه (ویس‌ها).",
+        "خروجی و بازیابی کامل بکاپ JSON از پلی‌لیست‌ها، علاقه‌مندی‌ها، تگ‌ها و آهنگ‌های مخفی.",
+        "پخش خودکار با بلوتوث ماشین و تنظیم «فعالیت نامحدود باتری» برای پخش همیشگی از نوتیفیکیشن."
+    )
 )
 
 val EnglishStrings = AppStrings(
@@ -635,7 +719,60 @@ val EnglishStrings = AppStrings(
     quizPlayAgain = "Play Again",
     quizChangeSource = "Change Source",
     quizRoundTracks = "Tracks in This Round",
-    quizHideTrackShort = "Hide"
+    quizHideTrackShort = "Hide",
+    shareTrack = "Share Track",
+    shareTrackChooserTitle = "Share audio file via...",
+    shareTrackFailed = "Unable to share this audio file.",
+    openAppGuideTitle = "Full Nava Feature Guide",
+    openAppGuideSubtitle = "Revisit the walkthrough of all sections and gestures",
+    onboardingWelcomeTitle = "Welcome to Nava",
+    onboardingWelcomeSubtitle = "A modern offline music player for your library — pick your language to begin.",
+    onboardingChooseLanguage = "Choose Language / انتخاب زبان",
+    onboardingSkip = "Skip",
+    onboardingNext = "Next",
+    onboardingBack = "Back",
+    onboardingGetStarted = "Enter Nava",
+    onboardingFinishGuide = "Close Guide",
+    onboardingGuide1Title = "Tracks, Smart Search & Gestures",
+    onboardingGuide1Subtitle = "Fast, effortless control over your entire library",
+    onboardingGuide1Bullets = listOf(
+        "Swipe right on any track to instantly queue it as \"Play Next\".",
+        "Long-press a track for multi-select: batch add to playlist, hide, or delete.",
+        "3-dot menu on every track: share audio file, edit tags & cover, favorite, or hide.",
+        "Smart Search: optionally auto-repeat or stop after the searched track finishes.",
+        "Sort tracks, use the quick side scrollbar, or pull down to refresh."
+    ),
+    onboardingGuide2Title = "Now Playing & Audio Controls",
+    onboardingGuide2Subtitle = "Artwork-tinted glass player packed with pro tools",
+    onboardingGuide2Bullets = listOf(
+        "Swipe album art left or right to switch tracks (stays paused if already paused).",
+        "Direct buttons for Share, Favorite, Locate in List, and metadata editing.",
+        "Bottom glass dock: Lyrics, 5-Band Equalizer & Bass Boost, Sleep Timer, Speed, and Queue.",
+        "Drag the Mini Player up or down to smoothly morph between views."
+    ),
+    onboardingGuide3Title = "Playlists, Folders & Hidden Musics",
+    onboardingGuide3Subtitle = "Organize your music without deleting files",
+    onboardingGuide3Bullets = listOf(
+        "Automatic Smart Playlists: Most Played, Recently Added, Recently Played, and Forgotten.",
+        "Favorites banner plus unlimited custom playlists with rename and delete options.",
+        "Hidden Musics: hide tracks from your main library without deleting them from storage.",
+        "Folders tab to browse your audio library directly by device directories."
+    ),
+    onboardingGuide4Title = "Music Quiz Challenge",
+    onboardingGuide4Subtitle = "An offline guessing game powered by your own songs!",
+    onboardingGuide4Bullets = listOf(
+        "3-Heart Survival Mode plays random mid-track snippets with smart silence skipping.",
+        "Pick your quiz pool from All Tracks, Favorites, Playlists, or Folders.",
+        "Tracks your High Score and Best Streak, with a full round recap at the end."
+    ),
+    onboardingGuide5Title = "Settings, Backup & Background Play",
+    onboardingGuide5Subtitle = "Customize themes and keep playback reliable everywhere",
+    onboardingGuide5Bullets = listOf(
+        "4 themes: Dark Glass, AMOLED Pure Black, Light Glass, and System Default.",
+        "Folder Filter Manager (Blacklist/Whitelist) and Short Audio File filter.",
+        "Full JSON Backup & Restore for playlists, favorites, edits, and hidden tracks.",
+        "Bluetooth Auto-Play and Unrestricted Battery shortcut for instant notification resume."
+    )
 )
 
 val LocalStrings = compositionLocalOf { PersianStrings }
