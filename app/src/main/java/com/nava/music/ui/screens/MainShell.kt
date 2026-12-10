@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -57,6 +58,7 @@ import com.nava.music.ui.components.BatchAddToPlaylistDialog
 import com.nava.music.ui.components.ConfirmDeleteTracksDialog
 import com.nava.music.ui.components.MiniPlayer
 import com.nava.music.ui.components.NavaQuizIcon
+import com.nava.music.ui.components.shareTrackFile
 import com.nava.music.ui.theme.LocalGlassTokens
 import com.nava.music.ui.theme.LocalStrings
 import com.nava.music.ui.theme.NavaAmbientBackground
@@ -71,6 +73,7 @@ fun MainShell(
 ) {
     val strings = LocalStrings.current
     val glass = LocalGlassTokens.current
+    val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -328,6 +331,14 @@ fun MainShell(
                                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                                             onAddToPlaylist = { viewModel.openAddToPlaylist(it) },
                                             onEditMetadata = { viewModel.openMetadataEditor(it) },
+                                            onShareTrack = { track ->
+                                                shareTrackFile(
+                                                    context = context,
+                                                    track = track,
+                                                    chooserTitle = strings.shareTrackChooserTitle,
+                                                    onError = { viewModel.emitMessage(strings.shareTrackFailed) }
+                                                )
+                                            },
                                             onHideTrack = { viewModel.hideTrack(it) },
                                             onDeleteTrack = { viewModel.requestDeleteTracks(listOf(it)) },
                                             onToggleSelectTrack = { viewModel.toggleTrackSelection(it) },
