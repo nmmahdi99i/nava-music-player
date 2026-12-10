@@ -201,13 +201,19 @@ class NavaPlaybackService : MediaSessionService() {
         val player = exoPlayer ?: return
         val container = (application as NavaApplication).container
         val savedSync = container.settingsRepository.getPersistedPlaybackStateSync()
-        val cachedTracks = container.musicRepository.tracks.value
 
-        if (cachedTracks.isNotEmpty()) {
+        // اگر آخرین سشن از بخش آهنگ‌های مخفی بوده، اول در لیست مخفی کش‌شده جستجو کن
+        val quickPool = if (savedSync.sourceType == PlaybackSourceType.HIDDEN_TRACKS) {
+            container.musicRepository.hiddenTracks.value
+        } else {
+            container.musicRepository.tracks.value
+        }
+
+        if (quickPool.isNotEmpty()) {
             val targetTrack = if (savedSync.lastTrackId != -1L) {
-                cachedTracks.firstOrNull { it.id == savedSync.lastTrackId } ?: cachedTracks.first()
+                quickPool.firstOrNull { it.id == savedSync.lastTrackId } ?: quickPool.first()
             } else {
-                cachedTracks.first()
+                quickPool.first()
             }
             val safePos = savedSync.lastPositionMs.coerceIn(0L, targetTrack.durationMs.coerceAtLeast(0L))
 
@@ -223,7 +229,7 @@ class NavaPlaybackService : MediaSessionService() {
             return
         }
 
-        // اگر کش حافظه خالی بود، بازیابی ناهمگام استاندارد اجرا می‌شود
+        // اگر کش حافظه خالی بود (یا لیست مخفی هنوز لود نشده بود)، بازیابی ناهمگام استاندارد اجرا می‌شود
         if (isResumingFromSaved) return
         isResumingFromSaved = true
         serviceScope.launch {
@@ -325,7 +331,6 @@ class NavaPlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == Intent.ACTION_MEDIA_BUTTON) {
             acquireBriefWakeLock()
-            handleMediaButtonIntentIfPlay(intent)
         }
         return super.onStartCommand(intent, flags, startId)
     }
