@@ -116,6 +116,7 @@ fun TracksScreen(
     onToggleFavorite: (Long) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditMetadata: (Track) -> Unit,
+    onShareTrack: (Track) -> Unit,
     onHideTrack: (Track) -> Unit,
     onDeleteTrack: (Track) -> Unit,
     onToggleSelectTrack: (Long) -> Unit,
@@ -548,6 +549,7 @@ fun TracksScreen(
                                 onToggleFavorite = { onToggleFavorite(track.id) },
                                 onAddToPlaylist = { onAddToPlaylist(track) },
                                 onEditMetadata = { onEditMetadata(track) },
+                                onShareTrack = { onShareTrack(track) },
                                 onHideTrack = { onHideTrack(track) },
                                 onDeleteFromDevice = { onDeleteTrack(track) }
                             )
