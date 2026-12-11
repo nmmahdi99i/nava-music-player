@@ -32,6 +32,16 @@ import java.io.IOException
 
 private val Context.navaDataStore: DataStore<Preferences> by preferencesDataStore(name = "nava_settings")
 
+data class LastTrackSnapshot(
+    val trackId: Long,
+    val contentUri: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val artworkUri: String,
+    val durationMs: Long
+)
+
 class SettingsRepository(context: Context) {
 
     private val appContext = context.applicationContext
@@ -69,6 +79,42 @@ class SettingsRepository(context: Context) {
             _quizBestStreak.value = newStreak
         }
         return isNewRecord
+    }
+
+    fun saveLastTrackSnapshotSync(
+        trackId: Long,
+        contentUri: String,
+        title: String,
+        artist: String,
+        album: String,
+        artworkUri: String,
+        durationMs: Long
+    ) {
+        if (trackId == -1L || contentUri.isBlank()) return
+        bootPrefs.edit()
+            .putLong("snap_track_id", trackId)
+            .putString("snap_content_uri", contentUri)
+            .putString("snap_title", title)
+            .putString("snap_artist", artist)
+            .putString("snap_album", album)
+            .putString("snap_artwork_uri", artworkUri)
+            .putLong("snap_duration_ms", durationMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun getLastTrackSnapshotSync(): LastTrackSnapshot? {
+        val id = bootPrefs.getLong("snap_track_id", -1L)
+        val uri = bootPrefs.getString("snap_content_uri", null)
+        if (id == -1L || uri.isNullOrBlank()) return null
+        return LastTrackSnapshot(
+            trackId = id,
+            contentUri = uri,
+            title = bootPrefs.getString("snap_title", null).orEmpty(),
+            artist = bootPrefs.getString("snap_artist", null).orEmpty(),
+            album = bootPrefs.getString("snap_album", null).orEmpty(),
+            artworkUri = bootPrefs.getString("snap_artwork_uri", null).orEmpty(),
+            durationMs = bootPrefs.getLong("snap_duration_ms", 0L).coerceAtLeast(0L)
+        )
     }
 
     private object Keys {
