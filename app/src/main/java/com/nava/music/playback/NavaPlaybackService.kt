@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -56,6 +57,82 @@ class NavaPlaybackService : MediaLibraryService() {
     private var audioDeviceCallback: AudioDeviceCallback? = null
     private var serviceCreatedAtMs: Long = 0L
     private var isHydratingQueue: Boolean = false
+
+    /**
+     * رپِر سبک روی ExoPlayer تا حتی اگر هیچ آهنگی در صف نباشد، فرمان‌های
+     * COMMAND_PLAY_PAUSE و COMMAND_PREPARE از طرف MediaSessionLegacyStub (نوتیفیکیشن سیستم)
+     * مسدود نشوند و بلافاصله آخرین آهنگ ذخیره شده را آماده و پخش کنند.
+     */
+    private inner class ResumableLibraryPlayer(private val inner: ExoPlayer) : ForwardingPlayer(inner) {
+
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands()
+                .buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_PREPARE)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            if (command == Player.COMMAND_PLAY_PAUSE || command == Player.COMMAND_PREPARE) {
+                return true
+            }
+            return super.isCommandAvailable(command)
+        }
+
+        override fun play() {
+            acquireBriefWakeLock()
+            inner.volume = 1.0f
+            if (inner.mediaItemCount == 0) {
+                if (!preloadSavedSessionSync(autoPlay = true)) {
+                    serviceScope.launch {
+                        val resumed = buildResumptionMediaItems()
+                        if (resumed.mediaItems.isNotEmpty()) {
+                            inner.setMediaItems(resumed.mediaItems, resumed.startIndex, resumed.startPositionMs)
+                            inner.prepare()
+                            inner.play()
+                        }
+                    }
+                }
+                return
+            }
+            if (inner.playbackState == Player.STATE_ENDED) {
+                inner.seekTo(inner.currentMediaItemIndex.coerceAtLeast(0), 0L)
+                inner.prepare()
+            } else if (inner.playbackState == Player.STATE_IDLE) {
+                inner.prepare()
+            }
+            super.play()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) {
+                acquireBriefWakeLock()
+                inner.volume = 1.0f
+                if (inner.mediaItemCount == 0) {
+                    preloadSavedSessionSync(autoPlay = true)
+                    return
+                }
+                if (inner.playbackState == Player.STATE_ENDED) {
+                    inner.seekTo(inner.currentMediaItemIndex.coerceAtLeast(0), 0L)
+                    inner.prepare()
+                } else if (inner.playbackState == Player.STATE_IDLE) {
+                    inner.prepare()
+                }
+            }
+            super.setPlayWhenReady(playWhenReady)
+        }
+
+        override fun prepare() {
+            if (inner.mediaItemCount == 0) {
+                preloadSavedSessionSync(autoPlay = false)
+            } else {
+                super.prepare()
+            }
+        }
+    }
 
     private val librarySessionCallback = object : MediaLibrarySession.Callback {
 
@@ -141,7 +218,6 @@ class NavaPlaybackService : MediaLibraryService() {
             val container = (application as NavaApplication).container
             val savedSync = container.settingsRepository.getPersistedPlaybackStateSync()
 
-            // مسیر فوق‌سریع همگام (زیر ۲ میلی‌ثانیه بدون انتظار برای دیتابیس یا MediaStore)
             val instantItem = buildInstantRecentMediaItem()
             val instantTrackId = instantItem?.mediaId?.toLongOrNull()
             if (instantItem != null && instantTrackId != null) {
@@ -161,11 +237,35 @@ class NavaPlaybackService : MediaLibraryService() {
                 )
             }
 
-            // مسیر پشتیبان اگر هنوز هیچ اسنپ‌شاتی ذخیره نشده باشد
             return serviceScope.future {
                 buildResumptionMediaItems()
             }
         }
+    }
+
+    private fun preloadSavedSessionSync(autoPlay: Boolean): Boolean {
+        val player = exoPlayer ?: return false
+        val container = (application as? NavaApplication)?.container ?: return false
+        val savedSync = container.settingsRepository.getPersistedPlaybackStateSync()
+        val instantItem = buildInstantRecentMediaItem() ?: return false
+        val instantTrackId = instantItem.mediaId.toLongOrNull() ?: return false
+
+        val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: Long.MAX_VALUE
+        val safePos = if (snapshotDur > 0L) {
+            savedSync.lastPositionMs.coerceIn(0L, snapshotDur)
+        } else {
+            savedSync.lastPositionMs.coerceAtLeast(0L)
+        }
+
+        player.volume = 1.0f
+        player.setMediaItem(instantItem, safePos)
+        applyRepeatMode(player, savedSync.repeatMode)
+        if (autoPlay) {
+            player.prepare()
+            player.play()
+        }
+        scheduleQueueHydration(player, instantTrackId, savedSync)
+        return true
     }
 
     private fun acquireBriefWakeLock() {
@@ -258,7 +358,6 @@ class NavaPlaybackService : MediaLibraryService() {
         isHydratingQueue = true
         serviceScope.launch {
             try {
-                // اجازه بده ابتدا پخش آهنگ اصلی بدون وقفه شروع و سرویس Foreground شود
                 delay(250L)
                 val container = (application as NavaApplication).container
                 val allTracks = container.musicRepository.getTracksSnapshotForService()
@@ -370,6 +469,9 @@ class NavaPlaybackService : MediaLibraryService() {
             }
         })
 
+        // پیش‌بارگذاری فوری آخرین آهنگ در صف (بدون شروع پخش) تا COMMAND_PLAY_PAUSE همیشه فعال باشد
+        preloadSavedSessionSync(autoPlay = false)
+
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -380,7 +482,8 @@ class NavaPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, librarySessionCallback)
+        val resumablePlayer = ResumableLibraryPlayer(player)
+        mediaLibrarySession = MediaLibrarySession.Builder(this, resumablePlayer, librarySessionCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
 
@@ -471,24 +574,14 @@ class NavaPlaybackService : MediaLibraryService() {
                             player.prepare()
                         }
                         player.play()
-                    } else {
+                    } else if (!preloadSavedSessionSync(autoPlay = true)) {
                         val savedSync = container.settingsRepository.getPersistedPlaybackStateSync()
-                        val instantItem = buildInstantRecentMediaItem()
-                        val trackId = instantItem?.mediaId?.toLongOrNull()
-                        if (instantItem != null && trackId != null) {
-                            player.setMediaItem(instantItem, savedSync.lastPositionMs.coerceAtLeast(0L))
+                        val resumed = buildResumptionMediaItems()
+                        if (resumed.mediaItems.isNotEmpty()) {
+                            player.setMediaItems(resumed.mediaItems, resumed.startIndex, resumed.startPositionMs)
                             applyRepeatMode(player, savedSync.repeatMode)
                             player.prepare()
                             player.play()
-                            scheduleQueueHydration(player, trackId, savedSync)
-                        } else {
-                            val resumed = buildResumptionMediaItems()
-                            if (resumed.mediaItems.isNotEmpty()) {
-                                player.setMediaItems(resumed.mediaItems, resumed.startIndex, resumed.startPositionMs)
-                                applyRepeatMode(player, savedSync.repeatMode)
-                                player.prepare()
-                                player.play()
-                            }
                         }
                     }
                 }
