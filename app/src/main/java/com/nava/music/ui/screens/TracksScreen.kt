@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -78,8 +79,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.nava.music.domain.model.AppSettings
 import com.nava.music.domain.model.LocateTrackRequest
 import com.nava.music.domain.model.PlaybackSource
@@ -116,6 +119,7 @@ fun TracksScreen(
     onToggleFavorite: (Long) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditMetadata: (Track) -> Unit,
+    onShowDetails: (Track) -> Unit,
     onShareTrack: (Track) -> Unit,
     onHideTrack: (Track) -> Unit,
     onDeleteTrack: (Track) -> Unit,
@@ -270,11 +274,12 @@ fun TracksScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         IconButton(onClick = onCloseSearch) {
                             Icon(
@@ -286,24 +291,48 @@ fun TracksScreen(
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = onSearchQueryChange,
-                            placeholder = { Text(strings.searchPlaceholder) },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp
+                            ),
+                            placeholder = {
+                                Text(
+                                    text = strings.searchPlaceholder,
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
                             trailingIcon = {
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(onClick = { onSearchQueryChange("") }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = strings.close)
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.close,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(18.dp),
+                            maxLines = 1,
+                            shape = RoundedCornerShape(22.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.85f),
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f),
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 58.dp)
                                 .focusRequester(searchFocusRequester)
                         )
                     }
@@ -549,6 +578,7 @@ fun TracksScreen(
                                 onToggleFavorite = { onToggleFavorite(track.id) },
                                 onAddToPlaylist = { onAddToPlaylist(track) },
                                 onEditMetadata = { onEditMetadata(track) },
+                                onShowDetails = { onShowDetails(track) },
                                 onShareTrack = { onShareTrack(track) },
                                 onHideTrack = { onHideTrack(track) },
                                 onDeleteFromDevice = { onDeleteTrack(track) }

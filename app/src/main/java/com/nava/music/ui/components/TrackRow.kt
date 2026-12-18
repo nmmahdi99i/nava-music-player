@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.QueuePlayNext
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -78,6 +79,7 @@ fun TrackRow(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onEditMetadata: () -> Unit,
+    onShowDetails: (() -> Unit)? = null,
     onShareTrack: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onHideTrack: (() -> Unit)? = null,
@@ -376,6 +378,16 @@ fun TrackRow(
                                     onEditMetadata()
                                 }
                             )
+                            if (onShowDetails != null) {
+                                DropdownMenuItem(
+                                    text = { Text(strings.trackDetails) },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onShowDetails()
+                                    }
+                                )
+                            }
                             if (onShareTrack != null) {
                                 DropdownMenuItem(
                                     text = { Text(strings.shareTrack) },

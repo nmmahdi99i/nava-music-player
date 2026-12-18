@@ -6,6 +6,7 @@ import com.nava.music.data.local.LyricsHelper
 import com.nava.music.data.local.db.NavaDatabase
 import com.nava.music.data.local.mediastore.MediaStoreScanner
 import com.nava.music.data.local.prefs.SettingsRepository
+import com.nava.music.data.playlist.M3uPlaylistManager
 import com.nava.music.data.repository.MusicRepository
 import com.nava.music.playback.AudioEffectsManager
 import com.nava.music.playback.PlaybackController
@@ -50,6 +51,13 @@ class AppContainer(context: Context) {
         )
     }
 
+    val m3uPlaylistManager: M3uPlaylistManager by lazy {
+        M3uPlaylistManager(
+            context = appContext,
+            musicDao = database.musicDao()
+        )
+    }
+
     val musicRepository: MusicRepository by lazy {
         MusicRepository(
             context = appContext,
@@ -76,7 +84,8 @@ class AppContainer(context: Context) {
             playbackController = playbackController,
             backupManager = backupManager,
             audioEffectsManager = audioEffectsManager,
-            lyricsHelper = lyricsHelper
+            lyricsHelper = lyricsHelper,
+            m3uPlaylistManager = m3uPlaylistManager
         )
     }
 }

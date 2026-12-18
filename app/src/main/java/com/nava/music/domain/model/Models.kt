@@ -64,7 +64,12 @@ enum class ThemeMode(val key: String) {
     DARK("dark"),
     AMOLED("amoled"),
     LIGHT("light"),
-    SYSTEM("system");
+    SYSTEM("system"),
+    OCEAN("ocean"),
+    EMERALD("emerald"),
+    CRIMSON("crimson"),
+    ROSE("rose"),
+    AMBER("amber");
 
     companion object {
         fun fromKey(key: String?): ThemeMode =

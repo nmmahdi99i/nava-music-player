@@ -58,6 +58,7 @@ import com.nava.music.ui.components.BatchAddToPlaylistDialog
 import com.nava.music.ui.components.ConfirmDeleteTracksDialog
 import com.nava.music.ui.components.MiniPlayer
 import com.nava.music.ui.components.NavaQuizIcon
+import com.nava.music.ui.components.TrackDetailsSheet
 import com.nava.music.ui.components.shareTrackFile
 import com.nava.music.ui.theme.LocalGlassTokens
 import com.nava.music.ui.theme.LocalStrings
@@ -93,6 +94,7 @@ fun MainShell(
     val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val isNowPlayingOpen by viewModel.isNowPlayingOpen.collectAsStateWithLifecycle()
     val editingTrack by viewModel.editingTrack.collectAsStateWithLifecycle()
+    val detailsTrack by viewModel.detailsTrack.collectAsStateWithLifecycle()
     val addToPlaylistTrack by viewModel.addToPlaylistTrack.collectAsStateWithLifecycle()
     val isBatchAddToPlaylistOpen by viewModel.isBatchAddToPlaylistOpen.collectAsStateWithLifecycle()
 
@@ -331,6 +333,7 @@ fun MainShell(
                                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                                             onAddToPlaylist = { viewModel.openAddToPlaylist(it) },
                                             onEditMetadata = { viewModel.openMetadataEditor(it) },
+                                            onShowDetails = { viewModel.openTrackDetails(it) },
                                             onShareTrack = { track ->
                                                 shareTrackFile(
                                                     context = context,
@@ -563,6 +566,13 @@ fun MainShell(
                     track = track,
                     viewModel = viewModel,
                     onDismiss = { viewModel.closeMetadataEditor() }
+                )
+            }
+
+            detailsTrack?.let { track ->
+                TrackDetailsSheet(
+                    track = track,
+                    onDismiss = { viewModel.closeTrackDetails() }
                 )
             }
         }

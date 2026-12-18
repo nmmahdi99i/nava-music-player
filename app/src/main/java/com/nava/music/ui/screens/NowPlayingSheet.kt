@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
@@ -300,6 +301,16 @@ fun NowPlayingSheet(
                                 onClick = {
                                     headerMenuExpanded = false
                                     viewModel.openMetadataEditor(currentTrack)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.trackDetails) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Info, contentDescription = null)
+                                },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    viewModel.openTrackDetails(currentTrack)
                                 }
                             )
                             DropdownMenuItem(

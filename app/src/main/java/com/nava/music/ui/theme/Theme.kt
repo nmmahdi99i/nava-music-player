@@ -77,6 +77,56 @@ private val LightGlassTokens = GlassTokens(
     glowSecondary = Color(0x160EA5E9)
 )
 
+private val OceanGlassTokens = GlassTokens(
+    cardTop = Color(0xCC11263B),
+    cardBottom = Color(0xB80A1929),
+    cardBorder = Color(0x2B7DD3FC),
+    barBackground = Color(0xF0081523),
+    barBorder = Color(0x2638BDF8),
+    glowPrimary = Color(0x260EA5E9),
+    glowSecondary = Color(0x1C2DD4BF)
+)
+
+private val EmeraldGlassTokens = GlassTokens(
+    cardTop = Color(0xCC102B22),
+    cardBottom = Color(0xB8091A14),
+    cardBorder = Color(0x2A6EE7B7),
+    barBackground = Color(0xF0081812),
+    barBorder = Color(0x2634D399),
+    glowPrimary = Color(0x2410B981),
+    glowSecondary = Color(0x1A2DD4BF)
+)
+
+private val CrimsonGlassTokens = GlassTokens(
+    cardTop = Color(0xCC361720),
+    cardBottom = Color(0xB8210E14),
+    cardBorder = Color(0x2AFDA4AF),
+    barBackground = Color(0xF01D0C11),
+    barBorder = Color(0x26FB7185),
+    glowPrimary = Color(0x26F43F5E),
+    glowSecondary = Color(0x1DF97316)
+)
+
+private val RoseGlassTokens = GlassTokens(
+    cardTop = Color(0xCC311A35),
+    cardBottom = Color(0xB81E0F21),
+    cardBorder = Color(0x2BF9A8D4),
+    barBackground = Color(0xF01A0D1D),
+    barBorder = Color(0x26F472B6),
+    glowPrimary = Color(0x26EC4899),
+    glowSecondary = Color(0x1CA855F7)
+)
+
+private val AmberGlassTokens = GlassTokens(
+    cardTop = Color(0xCC302315),
+    cardBottom = Color(0xB81E150C),
+    cardBorder = Color(0x2AFCD34D),
+    barBackground = Color(0xF019120A),
+    barBorder = Color(0x26FBBF24),
+    glowPrimary = Color(0x24F59E0B),
+    glowSecondary = Color(0x1CEA580C)
+)
+
 val LocalIsDarkTheme = compositionLocalOf { true }
 val LocalIsAmoledTheme = compositionLocalOf { false }
 val LocalGlassTokens = compositionLocalOf { DarkGlassTokens }
@@ -163,6 +213,146 @@ private val NavaLightColorScheme = lightColorScheme(
     outlineVariant = Color(0xFFDFE5F2),
     error = Color(0xFFDC2626),
     onError = Color(0xFFFFFFFF)
+)
+
+private val NavaOceanColorScheme = darkColorScheme(
+    primary = Color(0xFF38BDF8),
+    onPrimary = Color(0xFF062436),
+    primaryContainer = Color(0xFF0F3854),
+    onPrimaryContainer = Color(0xFFE0F2FE),
+    secondary = Color(0xFF2DD4BF),
+    onSecondary = Color(0xFF042B27),
+    secondaryContainer = Color(0xFF0D3D38),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFF818CF8),
+    onTertiary = Color(0xFF1A1E4D),
+    background = Color(0xFF060E18),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF0B1726),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF132438),
+    onSurfaceVariant = Color(0xFF9BB4CC),
+    surfaceContainerLowest = Color(0xFF040910),
+    surfaceContainerLow = Color(0xFF0A1524),
+    surfaceContainer = Color(0xFF0F1F33),
+    surfaceContainerHigh = Color(0xFF162B44),
+    surfaceContainerHighest = Color(0xFF1E3755),
+    outline = Color(0xFF2F4C6B),
+    outlineVariant = Color(0xFF1B3148),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A)
+)
+
+private val NavaEmeraldColorScheme = darkColorScheme(
+    primary = Color(0xFF34D399),
+    onPrimary = Color(0xFF04291B),
+    primaryContainer = Color(0xFF0D402E),
+    onPrimaryContainer = Color(0xFFD1FAE5),
+    secondary = Color(0xFF2DD4BF),
+    onSecondary = Color(0xFF042B27),
+    secondaryContainer = Color(0xFF0E3C37),
+    onSecondaryContainer = Color(0xFFCCFBF1),
+    tertiary = Color(0xFFFBBF24),
+    onTertiary = Color(0xFF382602),
+    background = Color(0xFF06130E),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF0B1F17),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF132F23),
+    onSurfaceVariant = Color(0xFF96B8AA),
+    surfaceContainerLowest = Color(0xFF040C09),
+    surfaceContainerLow = Color(0xFF0A1B14),
+    surfaceContainer = Color(0xFF10261D),
+    surfaceContainerHigh = Color(0xFF163327),
+    surfaceContainerHighest = Color(0xFF1D4233),
+    outline = Color(0xFF2C5444),
+    outlineVariant = Color(0xFF1A362B),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A)
+)
+
+private val NavaCrimsonColorScheme = darkColorScheme(
+    primary = Color(0xFFFB7185),
+    onPrimary = Color(0xFF3B0712),
+    primaryContainer = Color(0xFF591627),
+    onPrimaryContainer = Color(0xFFFFE4E6),
+    secondary = Color(0xFFFB923C),
+    onSecondary = Color(0xFF3B1703),
+    secondaryContainer = Color(0xFF54250A),
+    onSecondaryContainer = Color(0xFFFFEDD5),
+    tertiary = Color(0xFFE879F9),
+    onTertiary = Color(0xFF38073F),
+    background = Color(0xFF14080B),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF1F0D12),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF2F141C),
+    onSurfaceVariant = Color(0xFFC9A4AE),
+    surfaceContainerLowest = Color(0xFF0E0507),
+    surfaceContainerLow = Color(0xFF1A0B0F),
+    surfaceContainer = Color(0xFF241016),
+    surfaceContainerHigh = Color(0xFF31161E),
+    surfaceContainerHighest = Color(0xFF3F1D27),
+    outline = Color(0xFF592D3A),
+    outlineVariant = Color(0xFF3B1D26),
+    error = Color(0xFFFCA5A5),
+    onError = Color(0xFF450A0A)
+)
+
+private val NavaRoseColorScheme = darkColorScheme(
+    primary = Color(0xFFF472B6),
+    onPrimary = Color(0xFF3D0824),
+    primaryContainer = Color(0xFF5A153A),
+    onPrimaryContainer = Color(0xFFFCE7F3),
+    secondary = Color(0xFFC084FC),
+    onSecondary = Color(0xFF2E0B4F),
+    secondaryContainer = Color(0xFF451C6E),
+    onSecondaryContainer = Color(0xFFF3E8FF),
+    tertiary = Color(0xFFFDBA74),
+    onTertiary = Color(0xFF3B1903),
+    background = Color(0xFF120915),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF1D0F21),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF2B1831),
+    onSurfaceVariant = Color(0xFFC4A5CB),
+    surfaceContainerLowest = Color(0xFF0C050E),
+    surfaceContainerLow = Color(0xFF180C1C),
+    surfaceContainer = Color(0xFF221227),
+    surfaceContainerHigh = Color(0xFF2E1934),
+    surfaceContainerHighest = Color(0xFF3B2143),
+    outline = Color(0xFF54325D),
+    outlineVariant = Color(0xFF371F3E),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A)
+)
+
+private val NavaAmberColorScheme = darkColorScheme(
+    primary = Color(0xFFFBBF24),
+    onPrimary = Color(0xFF382402),
+    primaryContainer = Color(0xFF52360A),
+    onPrimaryContainer = Color(0xFFFEF3C7),
+    secondary = Color(0xFFFB923C),
+    onSecondary = Color(0xFF3B1703),
+    secondaryContainer = Color(0xFF54270B),
+    onSecondaryContainer = Color(0xFFFFEDD5),
+    tertiary = Color(0xFFFDA4AF),
+    onTertiary = Color(0xFF3F0914),
+    background = Color(0xFF120D07),
+    onBackground = Color(0xFFF8FAFC),
+    surface = Color(0xFF1C150C),
+    onSurface = Color(0xFFF8FAFC),
+    surfaceVariant = Color(0xFF2B2013),
+    onSurfaceVariant = Color(0xFFC7B299),
+    surfaceContainerLowest = Color(0xFF0C0904),
+    surfaceContainerLow = Color(0xFF18120A),
+    surfaceContainer = Color(0xFF22190E),
+    surfaceContainerHigh = Color(0xFF2E2213),
+    surfaceContainerHighest = Color(0xFF3C2D1A),
+    outline = Color(0xFF57422A),
+    outlineVariant = Color(0xFF392A19),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF450A0A)
 )
 
 private val NavaTypography = Typography(
@@ -260,22 +450,39 @@ fun NavaTheme(
     val systemDark = isSystemInDarkTheme()
     val isAmoled = themeMode == ThemeMode.AMOLED
     val isDark = when (themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.AMOLED -> true
+        ThemeMode.DARK,
+        ThemeMode.AMOLED,
+        ThemeMode.OCEAN,
+        ThemeMode.EMERALD,
+        ThemeMode.CRIMSON,
+        ThemeMode.ROSE,
+        ThemeMode.AMBER -> true
         ThemeMode.LIGHT -> false
         ThemeMode.SYSTEM -> systemDark
     }
 
-    val colorScheme = when {
-        isAmoled -> NavaAmoledColorScheme
-        isDark -> NavaDarkColorScheme
-        else -> NavaLightColorScheme
+    val colorScheme = when (themeMode) {
+        ThemeMode.DARK -> NavaDarkColorScheme
+        ThemeMode.AMOLED -> NavaAmoledColorScheme
+        ThemeMode.LIGHT -> NavaLightColorScheme
+        ThemeMode.SYSTEM -> if (systemDark) NavaDarkColorScheme else NavaLightColorScheme
+        ThemeMode.OCEAN -> NavaOceanColorScheme
+        ThemeMode.EMERALD -> NavaEmeraldColorScheme
+        ThemeMode.CRIMSON -> NavaCrimsonColorScheme
+        ThemeMode.ROSE -> NavaRoseColorScheme
+        ThemeMode.AMBER -> NavaAmberColorScheme
     }
 
-    val glassTokens = when {
-        isAmoled -> AmoledGlassTokens
-        isDark -> DarkGlassTokens
-        else -> LightGlassTokens
+    val glassTokens = when (themeMode) {
+        ThemeMode.DARK -> DarkGlassTokens
+        ThemeMode.AMOLED -> AmoledGlassTokens
+        ThemeMode.LIGHT -> LightGlassTokens
+        ThemeMode.SYSTEM -> if (systemDark) DarkGlassTokens else LightGlassTokens
+        ThemeMode.OCEAN -> OceanGlassTokens
+        ThemeMode.EMERALD -> EmeraldGlassTokens
+        ThemeMode.CRIMSON -> CrimsonGlassTokens
+        ThemeMode.ROSE -> RoseGlassTokens
+        ThemeMode.AMBER -> AmberGlassTokens
     }
 
     val view = LocalView.current

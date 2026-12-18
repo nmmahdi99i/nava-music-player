@@ -9,6 +9,9 @@ import androidx.lifecycle.viewModelScope
 import com.nava.music.data.backup.BackupManager
 import com.nava.music.data.local.LyricsHelper
 import com.nava.music.data.local.prefs.SettingsRepository
+import com.nava.music.data.playlist.M3uExportResult
+import com.nava.music.data.playlist.M3uImportResult
+import com.nava.music.data.playlist.M3uPlaylistManager
 import com.nava.music.data.repository.MusicRepository
 import com.nava.music.domain.model.AppLanguage
 import com.nava.music.domain.model.AppSettings
@@ -68,7 +71,8 @@ class MainViewModel(
     private val playbackController: PlaybackController,
     private val backupManager: BackupManager,
     private val audioEffectsManager: AudioEffectsManager,
-    private val lyricsHelper: LyricsHelper
+    private val lyricsHelper: LyricsHelper,
+    private val m3uPlaylistManager: M3uPlaylistManager
 ) : ViewModel() {
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow.stateIn(
@@ -109,6 +113,9 @@ class MainViewModel(
 
     private val _editingTrack = MutableStateFlow<Track?>(null)
     val editingTrack: StateFlow<Track?> = _editingTrack.asStateFlow()
+
+    private val _detailsTrack = MutableStateFlow<Track?>(null)
+    val detailsTrack: StateFlow<Track?> = _detailsTrack.asStateFlow()
 
     private val _addToPlaylistTrack = MutableStateFlow<Track?>(null)
     val addToPlaylistTrack: StateFlow<Track?> = _addToPlaylistTrack.asStateFlow()
@@ -225,6 +232,14 @@ class MainViewModel(
 
     fun closeMetadataEditor() {
         _editingTrack.value = null
+    }
+
+    fun openTrackDetails(track: Track) {
+        _detailsTrack.value = track
+    }
+
+    fun closeTrackDetails() {
+        _detailsTrack.value = null
     }
 
     fun openAddToPlaylist(track: Track) {
@@ -626,6 +641,64 @@ class MainViewModel(
         }
     }
 
+    fun importM3uPlaylist(sourceUri: Uri) {
+        viewModelScope.launch {
+            val strings = currentStrings()
+            val libraryTracks = musicRepository.getTracksSnapshotForService()
+            when (
+                val result = m3uPlaylistManager.importPlaylistFromUri(
+                    sourceUri = sourceUri,
+                    availableTracks = libraryTracks,
+                    fallbackName = strings.m3uDefaultImportedName
+                )
+            ) {
+                is M3uImportResult.Success -> {
+                    emitMessage(
+                        strings.m3uImportSuccess(
+                            result.playlistName,
+                            result.matchedCount,
+                            result.totalEntries
+                        )
+                    )
+                }
+                is M3uImportResult.NoMatches -> {
+                    emitMessage(strings.m3uImportNoMatches(result.totalEntries))
+                }
+                M3uImportResult.EmptyFile -> {
+                    emitMessage(strings.m3uImportEmpty)
+                }
+                M3uImportResult.Error -> {
+                    emitMessage(strings.m3uImportFailed)
+                }
+            }
+        }
+    }
+
+    fun exportUserPlaylistToM3u(playlist: UserPlaylist, destinationUri: Uri) {
+        viewModelScope.launch {
+            val allTracks = musicRepository.getTracksSnapshotForService()
+            val playlistTracks = musicRepository.getPlaylistTracksSnapshot(playlist.id, allTracks)
+            exportTracksToM3u(playlist.name, playlistTracks, destinationUri)
+        }
+    }
+
+    fun exportTracksToM3u(playlistName: String, tracksToExport: List<Track>, destinationUri: Uri) {
+        viewModelScope.launch {
+            val strings = currentStrings()
+            when (
+                val result = m3uPlaylistManager.exportPlaylistToUri(
+                    destinationUri = destinationUri,
+                    playlistName = playlistName,
+                    tracks = tracksToExport
+                )
+            ) {
+                is M3uExportResult.Success -> emitMessage(strings.m3uExportSuccess(result.playlistName))
+                M3uExportResult.EmptyPlaylist -> emitMessage(strings.m3uExportEmpty)
+                M3uExportResult.Error -> emitMessage(strings.m3uExportFailed)
+            }
+        }
+    }
+
     // ==================== Metadata Editor ====================
 
     fun saveMetadataOverride(
@@ -741,7 +814,8 @@ class MainViewModel(
         private val playbackController: PlaybackController,
         private val backupManager: BackupManager,
         private val audioEffectsManager: AudioEffectsManager,
-        private val lyricsHelper: LyricsHelper
+        private val lyricsHelper: LyricsHelper,
+        private val m3uPlaylistManager: M3uPlaylistManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -751,7 +825,8 @@ class MainViewModel(
                 playbackController = playbackController,
                 backupManager = backupManager,
                 audioEffectsManager = audioEffectsManager,
-                lyricsHelper = lyricsHelper
+                lyricsHelper = lyricsHelper,
+                m3uPlaylistManager = m3uPlaylistManager
             ) as T
         }
     }

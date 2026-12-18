@@ -1,5 +1,7 @@
 package com.nava.music.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +27,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Schedule
@@ -78,6 +82,25 @@ fun PlaylistsScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var renamingPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
     var deletingPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+    var exportingPlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+
+    val importM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importM3uPlaylist(uri)
+        }
+    }
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        val target = exportingPlaylist
+        exportingPlaylist = null
+        if (uri != null && target != null) {
+            viewModel.exportUserPlaylistToM3u(target, uri)
+        }
+    }
 
     val mostPlayed by remember { viewModel.observeSmartPlaylistTracks(SmartPlaylistType.MOST_PLAYED) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -98,6 +121,26 @@ fun PlaylistsScreen(
                 )
             },
             actions = {
+                IconButton(
+                    onClick = {
+                        importM3uLauncher.launch(
+                            arrayOf(
+                                "audio/x-mpegurl",
+                                "audio/mpegurl",
+                                "application/vnd.apple.mpegurl",
+                                "text/plain",
+                                "application/octet-stream",
+                                "*/*"
+                            )
+                        )
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileDownload,
+                        contentDescription = strings.importPlaylistM3u,
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
                 FilledTonalIconButton(onClick = { showCreateDialog = true }) {
                     Icon(Icons.Rounded.Add, contentDescription = strings.newPlaylist)
                 }
@@ -311,6 +354,14 @@ fun PlaylistsScreen(
                             )
                         },
                         onRename = { renamingPlaylist = playlist },
+                        onExportM3u = {
+                            exportingPlaylist = playlist
+                            val safeName = playlist.name
+                                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                .trim()
+                                .ifEmpty { "playlist" }
+                            exportM3uLauncher.launch("$safeName.m3u8")
+                        },
                         onDelete = { deletingPlaylist = playlist }
                     )
                 }
@@ -398,6 +449,7 @@ private fun UserPlaylistRow(
     playlist: UserPlaylist,
     onClick: () -> Unit,
     onRename: () -> Unit,
+    onExportM3u: () -> Unit,
     onDelete: () -> Unit
 ) {
     val strings = LocalStrings.current
@@ -458,6 +510,14 @@ private fun UserPlaylistRow(
                         onClick = {
                             menuExpanded = false
                             onRename()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(strings.exportPlaylistM3u) },
+                        leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onExportM3u()
                         }
                     )
                     DropdownMenuItem(

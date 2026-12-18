@@ -1,5 +1,7 @@
 package com.nava.music.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +19,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
@@ -121,6 +124,24 @@ fun PlaylistDetailScreen(
         }
     }
 
+    val canExport = destination is DetailDestination.UserPlaylistDetail ||
+        destination is DetailDestination.Favorites ||
+        destination is DetailDestination.SmartPlaylist
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        if (uri != null) {
+            val exportName = when (destination) {
+                is DetailDestination.UserPlaylistDetail -> destination.title
+                DetailDestination.Favorites -> strings.favorites
+                is DetailDestination.SmartPlaylist -> strings.smartPlaylistTitle(destination.type)
+                else -> "NavaPlaylist"
+            }
+            viewModel.exportTracksToM3u(exportName, tracks, uri)
+        }
+    }
+
     LaunchedEffect(locateRequest?.timestamp, tracks, destination) {
         val req = locateRequest ?: return@LaunchedEffect
         val matchesDestination = when (destination) {
@@ -172,6 +193,27 @@ fun PlaylistDetailScreen(
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                }
+            },
+            actions = {
+                if (canExport && tracks.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            val rawName = when (destination) {
+                                is DetailDestination.UserPlaylistDetail -> destination.title
+                                DetailDestination.Favorites -> "Favorites"
+                                is DetailDestination.SmartPlaylist -> destination.type.key
+                                else -> "playlist"
+                            }
+                            val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "playlist" }
+                            exportM3uLauncher.launch("$safeName.m3u8")
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = strings.exportPlaylistM3u
+                        )
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -243,6 +285,7 @@ fun PlaylistDetailScreen(
                         onToggleFavorite = { viewModel.toggleFavorite(track.id) },
                         onAddToPlaylist = { viewModel.openAddToPlaylist(track) },
                         onEditMetadata = { viewModel.openMetadataEditor(track) },
+                        onShowDetails = { viewModel.openTrackDetails(track) },
                         onShareTrack = {
                             shareTrackFile(
                                 context = context,

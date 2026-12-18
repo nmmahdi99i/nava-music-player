@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -205,15 +207,33 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val themes = listOf(
-                        ThemeMode.DARK to strings.themeDark,
-                        ThemeMode.AMOLED to strings.themeAmoled,
-                        ThemeMode.LIGHT to strings.themeLight,
-                        ThemeMode.SYSTEM to strings.themeSystem
+                        Triple(ThemeMode.DARK, strings.themeDark, Color(0xFFA78BFA)),
+                        Triple(ThemeMode.AMOLED, strings.themeAmoled, Color(0xFF000000)),
+                        Triple(ThemeMode.LIGHT, strings.themeLight, Color(0xFFE2E8F5)),
+                        Triple(ThemeMode.SYSTEM, strings.themeSystem, Color(0xFF64748B)),
+                        Triple(ThemeMode.OCEAN, strings.themeOcean, Color(0xFF38BDF8)),
+                        Triple(ThemeMode.EMERALD, strings.themeEmerald, Color(0xFF34D399)),
+                        Triple(ThemeMode.CRIMSON, strings.themeCrimson, Color(0xFFFB7185)),
+                        Triple(ThemeMode.ROSE, strings.themeRose, Color(0xFFF472B6)),
+                        Triple(ThemeMode.AMBER, strings.themeAmber, Color(0xFFFBBF24))
                     )
-                    themes.forEach { (mode, label) ->
+                    themes.forEach { (mode, label, swatch) ->
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { viewModel.setThemeMode(mode) },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(
+                                            width = 0.8.dp,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                            shape = CircleShape
+                                        )
+                                )
+                            },
                             label = { Text(label) }
                         )
                     }
