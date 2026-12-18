@@ -13,9 +13,9 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,6 +48,8 @@ class NavaPlaybackService : MediaLibraryService() {
     companion object {
         private const val LIBRARY_ROOT_ID = "nava_library_root"
         private const val RECENT_ROOT_ID = "nava_recent_root"
+        private const val RESUME_WAKELOCK_TAG = "Nava:NotificationResume"
+        private const val RESUME_WAKELOCK_TIMEOUT_MS = 4_000L
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -55,84 +58,11 @@ class NavaPlaybackService : MediaLibraryService() {
     private var exoPlayer: ExoPlayer? = null
     private var audioManager: AudioManager? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var resumeWakeLock: PowerManager.WakeLock? = null
     private var serviceCreatedAtMs: Long = 0L
     private var isHydratingQueue: Boolean = false
-
-    /**
-     * رپِر سبک روی ExoPlayer تا حتی اگر هیچ آهنگی در صف نباشد، فرمان‌های
-     * COMMAND_PLAY_PAUSE و COMMAND_PREPARE از طرف MediaSessionLegacyStub (نوتیفیکیشن سیستم)
-     * مسدود نشوند و بلافاصله آخرین آهنگ ذخیره شده را آماده و پخش کنند.
-     */
-    private inner class ResumableLibraryPlayer(private val inner: ExoPlayer) : ForwardingPlayer(inner) {
-
-        override fun getAvailableCommands(): Player.Commands {
-            return super.getAvailableCommands()
-                .buildUpon()
-                .add(Player.COMMAND_PLAY_PAUSE)
-                .add(Player.COMMAND_PREPARE)
-                .add(Player.COMMAND_SEEK_TO_NEXT)
-                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
-                .build()
-        }
-
-        override fun isCommandAvailable(command: Int): Boolean {
-            if (command == Player.COMMAND_PLAY_PAUSE || command == Player.COMMAND_PREPARE) {
-                return true
-            }
-            return super.isCommandAvailable(command)
-        }
-
-        override fun play() {
-            acquireBriefWakeLock()
-            inner.volume = 1.0f
-            if (inner.mediaItemCount == 0) {
-                if (!preloadSavedSessionSync(autoPlay = true)) {
-                    serviceScope.launch {
-                        val resumed = buildResumptionMediaItems()
-                        if (resumed.mediaItems.isNotEmpty()) {
-                            inner.setMediaItems(resumed.mediaItems, resumed.startIndex, resumed.startPositionMs)
-                            inner.prepare()
-                            inner.play()
-                        }
-                    }
-                }
-                return
-            }
-            if (inner.playbackState == Player.STATE_ENDED) {
-                inner.seekTo(inner.currentMediaItemIndex.coerceAtLeast(0), 0L)
-                inner.prepare()
-            } else if (inner.playbackState == Player.STATE_IDLE) {
-                inner.prepare()
-            }
-            super.play()
-        }
-
-        override fun setPlayWhenReady(playWhenReady: Boolean) {
-            if (playWhenReady) {
-                acquireBriefWakeLock()
-                inner.volume = 1.0f
-                if (inner.mediaItemCount == 0) {
-                    preloadSavedSessionSync(autoPlay = true)
-                    return
-                }
-                if (inner.playbackState == Player.STATE_ENDED) {
-                    inner.seekTo(inner.currentMediaItemIndex.coerceAtLeast(0), 0L)
-                    inner.prepare()
-                } else if (inner.playbackState == Player.STATE_IDLE) {
-                    inner.prepare()
-                }
-            }
-            super.setPlayWhenReady(playWhenReady)
-        }
-
-        override fun prepare() {
-            if (inner.mediaItemCount == 0) {
-                preloadSavedSessionSync(autoPlay = false)
-            } else {
-                super.prepare()
-            }
-        }
-    }
+    private var resumingFromSnapshotTrackId: Long? = null
+    private var hasAttemptedResumptionFallback: Boolean = false
 
     private val librarySessionCallback = object : MediaLibrarySession.Callback {
 
@@ -145,6 +75,8 @@ class NavaPlaybackService : MediaLibraryService() {
                 .buildUpon()
                 .add(Player.COMMAND_PLAY_PAUSE)
                 .add(Player.COMMAND_PREPARE)
+                .add(Player.COMMAND_SET_MEDIA_ITEM)
+                .add(Player.COMMAND_CHANGE_MEDIA_ITEMS)
                 .add(Player.COMMAND_SEEK_TO_NEXT)
                 .add(Player.COMMAND_SEEK_TO_PREVIOUS)
                 .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
@@ -172,7 +104,10 @@ class NavaPlaybackService : MediaLibraryService() {
                         .build()
                 )
                 .build()
-            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, params))
+            val responseParams = LibraryParams.Builder()
+                .setRecent(isRecent)
+                .build()
+            return Futures.immediateFuture(LibraryResult.ofItem(rootItem, responseParams))
         }
 
         override fun onGetChildren(
@@ -185,14 +120,49 @@ class NavaPlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             if (parentId == RECENT_ROOT_ID || parentId == LIBRARY_ROOT_ID) {
                 val recentItem = buildInstantRecentMediaItem()
-                val resultList = if (recentItem != null) {
-                    ImmutableList.of(recentItem)
-                } else {
-                    ImmutableList.of()
+                if (recentItem != null) {
+                    return Futures.immediateFuture(
+                        LibraryResult.ofItemList(ImmutableList.of(recentItem), params)
+                    )
                 }
-                return Futures.immediateFuture(LibraryResult.ofItemList(resultList, params))
+                return serviceScope.future {
+                    val resumed = buildResumptionMediaItems()
+                    val firstItem = resumed.mediaItems.getOrNull(resumed.startIndex)
+                        ?: resumed.mediaItems.firstOrNull()
+                    val resultList = if (firstItem != null) {
+                        ImmutableList.of(firstItem)
+                    } else {
+                        ImmutableList.of()
+                    }
+                    LibraryResult.ofItemList(resultList, params)
+                }
             }
             return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+        }
+
+        private fun superGetItemFallback(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> = super.onGetItem(session, browser, mediaId)
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val syncItem = resolveMediaItemByIdSync(mediaId)
+            if (syncItem != null) {
+                return Futures.immediateFuture(LibraryResult.ofItem(syncItem, null))
+            }
+            return serviceScope.future {
+                val resolved = resolveMediaItemByIdAsync(mediaId)
+                if (resolved != null) {
+                    LibraryResult.ofItem(resolved, null)
+                } else {
+                    superGetItemFallback(session, browser, mediaId).await()
+                }
+            }
         }
 
         override fun onAddMediaItems(
@@ -200,14 +170,65 @@ class NavaPlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
-            val resolved = mediaItems.map { item ->
-                if (item.localConfiguration != null) {
-                    item
-                } else {
-                    resolveMediaItemByIdSync(item.mediaId) ?: item
+            if (mediaItems.all { it.localConfiguration != null }) {
+                return Futures.immediateFuture(mediaItems)
+            }
+            val syncResolved = mediaItems.map { item ->
+                if (item.localConfiguration != null) item else resolveMediaItemByIdSync(item.mediaId)
+            }
+            if (syncResolved.all { it != null }) {
+                return Futures.immediateFuture(syncResolved.filterNotNull())
+            }
+            return serviceScope.future {
+                mediaItems.mapIndexed { idx, item ->
+                    syncResolved[idx] ?: resolveMediaItemByIdAsync(item.mediaId) ?: item
                 }
             }
-            return Futures.immediateFuture(resolved)
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            if (mediaItems.all { it.localConfiguration != null }) {
+                return Futures.immediateFuture(
+                    MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, startPositionMs)
+                )
+            }
+            return serviceScope.future {
+                val resolved = mediaItems.map { item ->
+                    if (item.localConfiguration != null) item
+                    else resolveMediaItemByIdSync(item.mediaId) ?: resolveMediaItemByIdAsync(item.mediaId) ?: item
+                }
+                val safeStartIdx = startIndex.coerceIn(0, (resolved.size - 1).coerceAtLeast(0))
+                val targetItem = resolved.getOrNull(safeStartIdx)
+                val targetTrackId = targetItem?.mediaId?.toLongOrNull()
+
+                val container = (application as NavaApplication).container
+                val savedSync = container.settingsRepository.getPersistedPlaybackStateSync()
+                val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: 0L
+
+                val effectiveStartPos = if (startPositionMs == C.TIME_UNSET &&
+                    targetTrackId != null &&
+                    targetTrackId == savedSync.lastTrackId
+                ) {
+                    resolveSafeResumePosition(savedSync, snapshotDur)
+                } else {
+                    startPositionMs
+                }
+
+                exoPlayer?.let { player ->
+                    player.volume = 1.0f
+                    applyRepeatMode(player, savedSync.repeatMode)
+                    if (resolved.size == 1 && targetTrackId != null) {
+                        scheduleQueueHydration(player, targetTrackId, savedSync)
+                    }
+                }
+                MediaSession.MediaItemsWithStartPosition(resolved, safeStartIdx, effectiveStartPos)
+            }
         }
 
         override fun onPlaybackResumption(
@@ -221,12 +242,10 @@ class NavaPlaybackService : MediaLibraryService() {
             val instantItem = buildInstantRecentMediaItem()
             val instantTrackId = instantItem?.mediaId?.toLongOrNull()
             if (instantItem != null && instantTrackId != null) {
-                val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: Long.MAX_VALUE
-                val safePos = if (snapshotDur > 0L) {
-                    savedSync.lastPositionMs.coerceIn(0L, snapshotDur)
-                } else {
-                    savedSync.lastPositionMs.coerceAtLeast(0L)
-                }
+                val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: 0L
+                val safePos = resolveSafeResumePosition(savedSync, snapshotDur)
+                resumingFromSnapshotTrackId = instantTrackId
+                hasAttemptedResumptionFallback = false
                 exoPlayer?.let { player ->
                     player.volume = 1.0f
                     applyRepeatMode(player, savedSync.repeatMode)
@@ -238,8 +257,27 @@ class NavaPlaybackService : MediaLibraryService() {
             }
 
             return serviceScope.future {
-                buildResumptionMediaItems()
+                val saved = container.settingsRepository.getPersistedPlaybackState()
+                val resumed = buildResumptionMediaItems()
+                if (resumed.mediaItems.isNotEmpty()) {
+                    exoPlayer?.let { player ->
+                        player.volume = 1.0f
+                        applyRepeatMode(player, saved.repeatMode)
+                    }
+                }
+                resumed
             }
+        }
+    }
+
+    private fun resolveSafeResumePosition(
+        savedSync: PersistedPlaybackState,
+        snapshotDurationMs: Long
+    ): Long {
+        return if (snapshotDurationMs > 0L) {
+            savedSync.lastPositionMs.coerceIn(0L, snapshotDurationMs)
+        } else {
+            savedSync.lastPositionMs.coerceAtLeast(0L)
         }
     }
 
@@ -250,13 +288,11 @@ class NavaPlaybackService : MediaLibraryService() {
         val instantItem = buildInstantRecentMediaItem() ?: return false
         val instantTrackId = instantItem.mediaId.toLongOrNull() ?: return false
 
-        val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: Long.MAX_VALUE
-        val safePos = if (snapshotDur > 0L) {
-            savedSync.lastPositionMs.coerceIn(0L, snapshotDur)
-        } else {
-            savedSync.lastPositionMs.coerceAtLeast(0L)
-        }
+        val snapshotDur = container.settingsRepository.getLastTrackSnapshotSync()?.durationMs ?: 0L
+        val safePos = resolveSafeResumePosition(savedSync, snapshotDur)
 
+        resumingFromSnapshotTrackId = instantTrackId
+        hasAttemptedResumptionFallback = false
         player.volume = 1.0f
         player.setMediaItem(instantItem, safePos)
         applyRepeatMode(player, savedSync.repeatMode)
@@ -270,15 +306,19 @@ class NavaPlaybackService : MediaLibraryService() {
 
     private fun acquireBriefWakeLock() {
         try {
-            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nava:NotificationResume")
-            lock.setReferenceCounted(false)
-            lock.acquire(4_000L)
+            val lock = resumeWakeLock ?: run {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, RESUME_WAKELOCK_TAG).apply {
+                    setReferenceCounted(false)
+                }.also { resumeWakeLock = it }
+            }
+            lock.acquire(RESUME_WAKELOCK_TIMEOUT_MS)
         } catch (_: Throwable) {
         }
     }
 
     private fun buildMediaItemFromSnapshot(snap: LastTrackSnapshot): MediaItem {
+        val parsedUri = Uri.parse(snap.contentUri)
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(snap.title)
             .setArtist(snap.artist)
@@ -291,9 +331,14 @@ class NavaPlaybackService : MediaLibraryService() {
             metadataBuilder.setArtworkUri(Uri.parse(snap.artworkUri))
         }
 
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(parsedUri)
+            .build()
+
         return MediaItem.Builder()
             .setMediaId(snap.trackId.toString())
-            .setUri(Uri.parse(snap.contentUri))
+            .setUri(parsedUri)
+            .setRequestMetadata(requestMetadata)
             .setMediaMetadata(metadataBuilder.build())
             .build()
     }
@@ -308,9 +353,13 @@ class NavaPlaybackService : MediaLibraryService() {
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
             .build()
+        val requestMetadata = MediaItem.RequestMetadata.Builder()
+            .setMediaUri(track.contentUri)
+            .build()
         return MediaItem.Builder()
             .setMediaId(track.id.toString())
             .setUri(track.contentUri)
+            .setRequestMetadata(requestMetadata)
             .setMediaMetadata(metadata)
             .build()
     }
@@ -349,6 +398,15 @@ class NavaPlaybackService : MediaLibraryService() {
         return track?.let { buildQuickPlayableMediaItem(it) }
     }
 
+    private suspend fun resolveMediaItemByIdAsync(mediaId: String): MediaItem? {
+        val id = mediaId.toLongOrNull() ?: return null
+        val container = (application as? NavaApplication)?.container ?: return null
+        val allTracks = container.musicRepository.getTracksSnapshotForService()
+        val found = allTracks.firstOrNull { it.id == id }
+            ?: container.musicRepository.getHiddenTracksSnapshot().firstOrNull { it.id == id }
+        return found?.let { buildMediaItemForTrack(it, includeArtworkData = true) }
+    }
+
     private fun scheduleQueueHydration(
         player: ExoPlayer,
         anchorTrackId: Long,
@@ -358,7 +416,9 @@ class NavaPlaybackService : MediaLibraryService() {
         isHydratingQueue = true
         serviceScope.launch {
             try {
-                delay(250L)
+                // Allow Media3 to finish setting the resumed item, preparing, starting playback,
+                // and promoting the service to foreground before hydrating surrounding queue items.
+                delay(400L)
                 val container = (application as NavaApplication).container
                 val allTracks = container.musicRepository.getTracksSnapshotForService()
                 val source = PlaybackSource(saved.sourceType, saved.sourceId, saved.sourceTitle)
@@ -373,12 +433,15 @@ class NavaPlaybackService : MediaLibraryService() {
                 if (targetIdx < 0 || effectiveList.size <= 1) return@launch
 
                 val beforeItems = withContext(Dispatchers.IO) {
-                    if (targetIdx > 0) effectiveList.subList(0, targetIdx).map { buildMediaItemForTrack(it) }
-                    else emptyList()
+                    if (targetIdx > 0) {
+                        effectiveList.subList(0, targetIdx)
+                            .map { buildMediaItemForTrack(it, includeArtworkData = false) }
+                    } else emptyList()
                 }
                 val afterItems = withContext(Dispatchers.IO) {
                     if (targetIdx + 1 < effectiveList.size) {
-                        effectiveList.subList(targetIdx + 1, effectiveList.size).map { buildMediaItemForTrack(it) }
+                        effectiveList.subList(targetIdx + 1, effectiveList.size)
+                            .map { buildMediaItemForTrack(it, includeArtworkData = false) }
                     } else emptyList()
                 }
 
@@ -430,6 +493,7 @@ class NavaPlaybackService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.shuffleModeEnabled = false
         exoPlayer = player
 
         if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId != 0) {
@@ -444,6 +508,8 @@ class NavaPlaybackService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    resumingFromSnapshotTrackId = null
+                    hasAttemptedResumptionFallback = false
                     if (player.volume < 0.99f) {
                         player.volume = 1.0f
                     }
@@ -467,10 +533,32 @@ class NavaPlaybackService : MediaLibraryService() {
                     persistServicePlayerSnapshot(player)
                 }
             }
-        })
 
-        // پیش‌بارگذاری فوری آخرین آهنگ در صف (بدون شروع پخش) تا COMMAND_PLAY_PAUSE همیشه فعال باشد
-        preloadSavedSessionSync(autoPlay = false)
+            override fun onPlayerError(error: PlaybackException) {
+                if (resumingFromSnapshotTrackId != null && !hasAttemptedResumptionFallback) {
+                    hasAttemptedResumptionFallback = true
+                    resumingFromSnapshotTrackId = null
+                    serviceScope.launch {
+                        try {
+                            val saved = container.settingsRepository.getPersistedPlaybackState()
+                            val resumed = buildResumptionMediaItems()
+                            if (resumed.mediaItems.isNotEmpty()) {
+                                player.volume = 1.0f
+                                player.setMediaItems(
+                                    resumed.mediaItems,
+                                    resumed.startIndex,
+                                    resumed.startPositionMs
+                                )
+                                applyRepeatMode(player, saved.repeatMode)
+                                player.prepare()
+                                player.play()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            }
+        })
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -482,15 +570,17 @@ class NavaPlaybackService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val resumablePlayer = ResumableLibraryPlayer(player)
-        mediaLibrarySession = MediaLibrarySession.Builder(this, resumablePlayer, librarySessionCallback)
+        // Pass ExoPlayer directly (no ForwardingPlayer wrapper) and leave the player empty on
+        // cold start so Media3 1.5.1 cleanly triggers onPlaybackResumption() and promotes the
+        // service to foreground on notification / MediaButtonReceiver play actions.
+        mediaLibrarySession = MediaLibrarySession.Builder(this, player, librarySessionCallback)
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
 
         registerBluetoothAutoPlayMonitor()
     }
 
-    private fun persistServicePlayerSnapshot(player: ExoPlayer) {
+    private fun persistServicePlayerSnapshot(player: ExoPlayer, commit: Boolean = false) {
         val currentItem = player.currentMediaItem ?: return
         val trackId = currentItem.mediaId.toLongOrNull() ?: return
         val positionMs = player.currentPosition.coerceAtLeast(0L)
@@ -508,7 +598,8 @@ class NavaPlaybackService : MediaLibraryService() {
                 artist = meta.artist?.toString().orEmpty(),
                 album = meta.albumTitle?.toString().orEmpty(),
                 artworkUri = meta.artworkUri?.toString().orEmpty(),
-                durationMs = dur
+                durationMs = dur,
+                commit = commit
             )
         }
 
@@ -520,7 +611,8 @@ class NavaPlaybackService : MediaLibraryService() {
             source = source,
             shuffleEnabled = prevSync.shuffleEnabled,
             repeatMode = prevSync.repeatMode,
-            queueIndex = queueIndex
+            queueIndex = queueIndex,
+            commit = commit
         )
 
         container.applicationScope.launch(Dispatchers.IO) {
@@ -622,7 +714,9 @@ class NavaPlaybackService : MediaLibraryService() {
         val safePos = saved.lastPositionMs.coerceIn(0L, targetTrack.durationMs.coerceAtLeast(0L))
 
         val mediaItems = withContext(Dispatchers.IO) {
-            effectiveList.map { buildMediaItemForTrack(it) }
+            effectiveList.mapIndexed { idx, track ->
+                buildMediaItemForTrack(track, includeArtworkData = (idx == startIndex))
+            }
         }
         return MediaSession.MediaItemsWithStartPosition(mediaItems, startIndex, safePos)
     }
@@ -671,7 +765,7 @@ class NavaPlaybackService : MediaLibraryService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = exoPlayer
         if (player != null && player.mediaItemCount > 0) {
-            persistServicePlayerSnapshot(player)
+            persistServicePlayerSnapshot(player, commit = true)
         }
         if (player == null ||
             !player.playWhenReady ||
@@ -683,7 +777,7 @@ class NavaPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        exoPlayer?.let { persistServicePlayerSnapshot(it) }
+        exoPlayer?.let { persistServicePlayerSnapshot(it, commit = true) }
         audioDeviceCallback?.let { cb ->
             try {
                 audioManager?.unregisterAudioDeviceCallback(cb)
@@ -692,6 +786,14 @@ class NavaPlaybackService : MediaLibraryService() {
         }
         audioDeviceCallback = null
         audioManager = null
+
+        try {
+            if (resumeWakeLock?.isHeld == true) {
+                resumeWakeLock?.release()
+            }
+        } catch (_: Throwable) {
+        }
+        resumeWakeLock = null
 
         (application as? NavaApplication)?.container?.audioEffectsManager?.release()
 

@@ -88,18 +88,26 @@ class SettingsRepository(context: Context) {
         artist: String,
         album: String,
         artworkUri: String,
-        durationMs: Long
+        durationMs: Long,
+        commit: Boolean = false
     ) {
         if (trackId == -1L || contentUri.isBlank()) return
-        bootPrefs.edit()
+        val prevTrackId = bootPrefs.getLong("snap_track_id", -1L)
+        val prevDur = bootPrefs.getLong("snap_duration_ms", 0L).coerceAtLeast(0L)
+        val resolvedDuration = when {
+            durationMs > 0L -> durationMs
+            prevTrackId == trackId && prevDur > 0L -> prevDur
+            else -> 0L
+        }
+        val editor = bootPrefs.edit()
             .putLong("snap_track_id", trackId)
             .putString("snap_content_uri", contentUri)
             .putString("snap_title", title)
             .putString("snap_artist", artist)
             .putString("snap_album", album)
             .putString("snap_artwork_uri", artworkUri)
-            .putLong("snap_duration_ms", durationMs.coerceAtLeast(0L))
-            .apply()
+            .putLong("snap_duration_ms", resolvedDuration)
+        if (commit) editor.commit() else editor.apply()
     }
 
     fun getLastTrackSnapshotSync(): LastTrackSnapshot? {
@@ -163,9 +171,10 @@ class SettingsRepository(context: Context) {
         source: PlaybackSource,
         shuffleEnabled: Boolean,
         repeatMode: RepeatModeState,
-        queueIndex: Int = 0
+        queueIndex: Int = 0,
+        commit: Boolean = false
     ) {
-        bootPrefs.edit()
+        val editor = bootPrefs.edit()
             .putLong("pb_last_track_id", trackId)
             .putLong("pb_last_position_ms", positionMs.coerceAtLeast(0L))
             .putInt("pb_last_queue_index", queueIndex.coerceAtLeast(0))
@@ -174,7 +183,7 @@ class SettingsRepository(context: Context) {
             .putString("pb_last_source_title", source.sourceTitle)
             .putBoolean("pb_last_shuffle_enabled", shuffleEnabled)
             .putInt("pb_last_repeat_mode", repeatMode.code)
-            .apply()
+        if (commit) editor.commit() else editor.apply()
     }
 
     private fun mirrorBootPrefs(theme: ThemeMode? = null, language: AppLanguage? = null) {

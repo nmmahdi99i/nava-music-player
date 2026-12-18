@@ -37,14 +37,22 @@ import java.io.File
 
 internal const val EXTRA_NAVA_TRACK_ID = "nava_track_id"
 
-internal fun buildMediaItemForTrack(track: Track): MediaItem {
+internal fun buildMediaItemForTrack(
+    track: Track,
+    includeArtworkData: Boolean = true
+): MediaItem {
     val metadataBuilder = MediaMetadata.Builder()
         .setTitle(track.title)
         .setArtist(track.artist)
         .setAlbumTitle(track.album)
+        .setIsBrowsable(false)
+        .setIsPlayable(true)
+        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
         .setExtras(Bundle().apply { putLong(EXTRA_NAVA_TRACK_ID, track.id) })
 
-    val customArtFile = track.customArtworkPath?.let(::File)?.takeIf { it.exists() }
+    val customArtFile = if (includeArtworkData) {
+        track.customArtworkPath?.let(::File)?.takeIf { it.exists() }
+    } else null
     if (customArtFile != null) {
         try {
             val bytes = customArtFile.readBytes()
@@ -1260,6 +1268,15 @@ class PlaybackController(
         val qIdx = state.currentIndex.coerceAtLeast(0)
 
         // ذخیره همگام فوری برای دسترسی زیر ۵ میلی‌ثانیه سرویس هنگام بیدار شدن از نوتیفیکیشن
+        settingsRepository.saveLastTrackSnapshotSync(
+            trackId = track.id,
+            contentUri = track.contentUri.toString(),
+            title = track.title,
+            artist = track.artist,
+            album = track.album,
+            artworkUri = track.artworkUri.toString(),
+            durationMs = track.durationMs
+        )
         settingsRepository.mirrorPlaybackSessionSync(
             trackId = track.id,
             positionMs = pos,
